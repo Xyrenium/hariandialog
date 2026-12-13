@@ -13,6 +13,7 @@ import {
   SponsorBanner,
   ViewMode,
 } from './types/news';
+import { initSupabaseRuntime } from './lib/supabase';
 import { cmsService } from './services/cmsService';
 import { FrontpageView } from './components/FrontpageView';
 import { ArticleDetailView } from './components/ArticleDetailView';
@@ -64,14 +65,24 @@ export default function App() {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
 
-  // Hydrate articles & ads_slots from Supabase or localStorage
+  // Hydrate runtime Supabase config, auth session, articles & ads_slots
   useEffect(() => {
     let active = true;
     setIsLoadingData(true);
 
-    Promise.all([cmsService.fetchArticles(), cmsService.fetchAdSettings()])
-      .then(([articlesRes, adsRes]) => {
+    initSupabaseRuntime()
+      .then(() =>
+        Promise.all([
+          cmsService.restoreSupabaseSessionAsync(),
+          cmsService.fetchArticles(),
+          cmsService.fetchAdSettings(),
+        ])
+      )
+      .then(([restoredUser, articlesRes, adsRes]) => {
         if (!active) return;
+        if (restoredUser) {
+          setCurrentUser(restoredUser);
+        }
         setArticles(articlesRes.articles);
         setAdSettings(adsRes.adSettings);
         const errs = [articlesRes.error, adsRes.error].filter(Boolean);
@@ -524,7 +535,7 @@ export default function App() {
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           onLogout={() => {
-            cmsService.clearSession();
+            cmsService.signOutEditorialAsync();
             setCurrentUser(null);
             setActiveView('frontpage');
             showToast('Anda telah keluar dari Ruang Redaksi.');
@@ -555,12 +566,16 @@ export default function App() {
       <LoginModal
         isOpen={loginModalOpen}
         onClose={() => setLoginModalOpen(false)}
-        onLogin={(user) => {
+        onLogin={(user, syncedToSupabase) => {
           cmsService.saveSession(user);
           setCurrentUser(user);
           setLoginModalOpen(false);
           setActiveView('admin');
-          showToast(`Masuk sebagai ${user.name} (${user.title}).`);
+          showToast(
+            syncedToSupabase
+              ? `Terautentikasi ke Supabase sebagai ${user.name} (${user.title}).`
+              : `Masuk Mode Lokal sebagai ${user.name} (${user.title}) — Anon Key Supabase belum terpasang.`
+          );
         }}
       />
 

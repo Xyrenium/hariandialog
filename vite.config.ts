@@ -2,10 +2,37 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({mode}) => {
+  const loadedEnv = loadEnv(mode, process.cwd(), '');
+  const fallbackSupabaseUrl =
+    loadedEnv.VITE_SUPABASE_URL ||
+    loadedEnv.NEXT_PUBLIC_SUPABASE_URL ||
+    loadedEnv.SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    process.env.SUPABASE_URL ||
+    'https://opfepmzewugjruxjedks.supabase.co';
+  const fallbackSupabaseAnonKey =
+    loadedEnv.VITE_SUPABASE_ANON_KEY ||
+    loadedEnv.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    loadedEnv.SUPABASE_ANON_KEY ||
+    loadedEnv.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    loadedEnv.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    '';
+
   return {
+    envPrefix: ['VITE_', 'NEXT_PUBLIC_'],
+    define: {
+      __BUILD_SUPABASE_URL__: JSON.stringify(fallbackSupabaseUrl),
+      __BUILD_SUPABASE_ANON_KEY__: JSON.stringify(fallbackSupabaseAnonKey),
+    },
     plugins: [
       react(),
       tailwindcss(),

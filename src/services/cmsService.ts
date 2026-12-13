@@ -1,8 +1,15 @@
 import {
   DEFAULT_AD_SETTINGS,
   NEWS_CATEGORIES,
+  ROLE_DEFAULT_TITLES,
 } from '../data/editorialConfig';
-import { isSupabaseConfigured, supabase, uploadNewsImage } from '../lib/supabase';
+import {
+  getSupabaseClient,
+  getSupabaseUrl,
+  initSupabaseRuntime,
+  isSupabaseActive,
+  uploadNewsImage,
+} from '../lib/supabase';
 import {
   AdSettings,
   Article,
@@ -12,11 +19,12 @@ import {
   IgGeneratedContent,
   NewsCategory,
   SponsorBanner,
+  UserRole,
 } from '../types/news';
 
 export const storageBackend = {
-  isSupabaseReady: isSupabaseConfigured,
-  client: supabase,
+  isSupabaseReady: () => isSupabaseActive(),
+  getClient: () => getSupabaseClient(),
 };
 
 const STORAGE_KEYS = {
@@ -38,6 +46,19 @@ const AD_SLOT_NAMES = {
   IN_ARTICLE: 'in_article',
   SWIPE: 'swipe_interstitial',
 } as const;
+
+export interface SupabaseDiagnostics {
+  configured: boolean;
+  supabaseUrl: string;
+  authenticatedUserEmail: string | null;
+  authenticatedUserId: string | null;
+  tables: {
+    articles: { ok: boolean; detail: string };
+    ads_slots: { ok: boolean; detail: string };
+    profiles: { ok: boolean; detail: string };
+    storage_news_media: { ok: boolean; detail: string };
+  };
+}
 
 function safeReadStorage<T>(key: string, fallback: T): T {
   try {
@@ -81,6 +102,44 @@ export function sanitizeHttpUrl(rawUrl: string): string {
     // Invalid URL rejected
   }
   return '';
+}
+
+function formatSupabaseError(
+  err: { message?: string; code?: string; details?: string } | null | undefined,
+  context: string
+): string {
+  const raw = err?.message || 'Kesalahan tidak diketahui';
+  const code = err?.code || '';
+
+  if (
+    code === '42501' ||
+    /row-level security/i.test(raw) ||
+    /permission denied/i.test(raw)
+  ) {
+    return `${context} ditolak oleh RLS Supabase (${raw}). Pastikan Anda sudah login dengan akun Supabase Auth yang aktif dan jalankan policy pada supabase/schema.sql.`;
+  }
+  if (
+    code === 'PGRST205' ||
+    code === '42P01' ||
+    /relation .* does not exist/i.test(raw) ||
+    /Could not find the table/i.test(raw)
+  ) {
+    return `${context}: Tabel belum dibuat di Supabase (${raw}). Jalankan script supabase/schema.sql di SQL Editor Supabase.`;
+  }
+  if (/Invalid API key|JWT|No API key/i.test(raw)) {
+    return `${context}: Anon Key Supabase tidak valid atau sesi kedaluwarsa (${raw}).`;
+  }
+  return `${context}: ${raw}`;
+}
+
+function extractMissingColumnName(message: string): string | null {
+  const pgrstMatch = message.match(/Could not find the '([^']+)' column/i);
+  if (pgrstMatch?.[1]) return pgrstMatch[1];
+
+  const pgMatch = message.match(/column "([^"]+)" of relation/i);
+  if (pgMatch?.[1]) return pgMatch[1];
+
+  return null;
 }
 
 function formatPublishedLabel(rawValue: unknown, status: ArticleStatus): string {
@@ -143,6 +202,13 @@ function normalizeStatus(value: unknown): ArticleStatus {
     return value;
   }
   return 'pending_review';
+}
+
+function normalizeRole(value: unknown): UserRole {
+  if (value === 'wartawan' || value === 'redaktur' || value === 'super_admin') {
+    return value;
+  }
+  return 'wartawan';
 }
 
 type SupabaseRow = Record<string, unknown>;
@@ -257,6 +323,79 @@ function mapArticleToSupabasePayload(
 
   payload.updated_at = new Date().toISOString();
   return payload;
+}
+
+/**
+ * Menjalankan insert/update artikel dengan toleransi apabila tabel Supabase belum memiliki beberapa kolom opsional.
+ */
+async function mutateArticleWithSchemaFallback(
+  mode: 'insert' | 'update',
+  initialPayload: Record<string, unknown>,
+  articleId?: string
+): Promise<SupabaseRow> {
+  const client = getSupabaseClient();
+  if (!client) {
+    throw new Error('Koneksi Supabase belum aktif.');
+  }
+
+  const workingPayload: Record<string, unknown> = { ...initialPayload };
+  const coreColumns = new Set(['title', 'slug', 'status', 'content', 'author']);
+
+  for (let attempt = 0; attempt < 15; attempt++) {
+    const query =
+      mode === 'insert'
+        ? client.from('articles').insert(workingPayload).select('*').single()
+        : client
+            .from('articles')
+            .update(workingPayload)
+            .eq('id', articleId!)
+            .select('*')
+            .maybeSingle();
+
+    const { data, error } = await query;
+
+    if (!error) {
+      if (data) return data as SupabaseRow;
+      if (mode === 'update') return workingPayload;
+      throw new Error('Respons Supabase kosong setelah menyimpan artikel.');
+    }
+
+    const missingCol = extractMissingColumnName(error.message || '');
+    if (missingCol && missingCol in workingPayload && !coreColumns.has(missingCol)) {
+      delete workingPayload[missingCol];
+      continue;
+    }
+
+    // Jika kolom content/tags/swipe_points bertipe text di tabel Supabase lama
+    if (
+      (error.code === '22P02' || /malformed array|invalid input syntax/i.test(error.message || '')) &&
+      attempt < 3
+    ) {
+      if (Array.isArray(workingPayload.content)) {
+        workingPayload.content = (workingPayload.content as string[]).join('\n\n');
+        continue;
+      }
+      if (Array.isArray(workingPayload.tags)) {
+        workingPayload.tags = (workingPayload.tags as string[]).join(', ');
+        continue;
+      }
+      if (Array.isArray(workingPayload.swipe_points)) {
+        workingPayload.swipe_points = JSON.stringify(workingPayload.swipe_points);
+        continue;
+      }
+    }
+
+    throw new Error(
+      formatSupabaseError(
+        error,
+        mode === 'insert'
+          ? 'Gagal menyimpan artikel ke Supabase'
+          : 'Gagal memperbarui artikel di Supabase'
+      )
+    );
+  }
+
+  throw new Error('Gagal menyesuaikan skema kolom tabel articles di Supabase.');
 }
 
 function mapAdsSlotRowsToSettings(
@@ -398,9 +537,10 @@ function mapSettingsToAdsSlotRows(settings: AdSettings): Record<string, unknown>
 }
 
 async function syncAdsSlotsToSupabase(settings: AdSettings): Promise<void> {
-  if (!supabase) return;
+  const client = getSupabaseClient();
+  if (!client) return;
   const rows = mapSettingsToAdsSlotRows(settings);
-  const { error } = await supabase
+  const { error } = await client
     .from('ads_slots')
     .upsert(rows, { onConflict: 'slot_name' });
 
@@ -408,41 +548,83 @@ async function syncAdsSlotsToSupabase(settings: AdSettings): Promise<void> {
 
   for (const row of rows) {
     const slotName = String(row.slot_name);
-    const { data: existing, error: selectErr } = await supabase
+    const { data: existing, error: selectErr } = await client
       .from('ads_slots')
       .select('slot_name')
       .eq('slot_name', slotName)
       .maybeSingle();
 
     if (selectErr) {
-      throw new Error(`Gagal membaca ads_slots Supabase: ${selectErr.message}`);
+      throw new Error(formatSupabaseError(selectErr, 'Gagal membaca ads_slots Supabase'));
     }
 
     if (existing) {
-      const { error: updateErr } = await supabase
+      const { error: updateErr } = await client
         .from('ads_slots')
         .update(row)
         .eq('slot_name', slotName);
       if (updateErr) {
-        throw new Error(`Gagal memperbarui ads_slots: ${updateErr.message}`);
+        throw new Error(formatSupabaseError(updateErr, 'Gagal memperbarui ads_slots'));
       }
     } else {
-      const { error: insertErr } = await supabase.from('ads_slots').insert(row);
+      const { error: insertErr } = await client.from('ads_slots').insert(row);
       if (insertErr) {
-        throw new Error(`Gagal menyimpan ads_slots: ${insertErr.message}`);
+        throw new Error(formatSupabaseError(insertErr, 'Gagal menyimpan ads_slots'));
       }
     }
   }
 }
 
+async function buildAuthUserFromSupabase(
+  supaUser: {
+    id: string;
+    email?: string;
+    user_metadata?: Record<string, unknown>;
+  },
+  fallback?: { fullName?: string; role?: UserRole; title?: string }
+): Promise<AuthUser> {
+  const client = getSupabaseClient();
+  const meta = supaUser.user_metadata || {};
+
+  let role = normalizeRole(meta.role ?? fallback?.role);
+  let name = String(meta.full_name || fallback?.fullName || supaUser.email || 'Redaksi');
+  let title = String(meta.title || fallback?.title || ROLE_DEFAULT_TITLES[role]);
+
+  if (client) {
+    try {
+      const { data: profile } = await client
+        .from('profiles')
+        .select('full_name, role, title')
+        .eq('id', supaUser.id)
+        .maybeSingle();
+
+      if (profile) {
+        role = normalizeRole(profile.role ?? role);
+        name = String(profile.full_name || name);
+        title = String(profile.title || title);
+      }
+    } catch {
+      // Gunakan metadata auth bila tabel profiles belum tersedia
+    }
+  }
+
+  return {
+    id: supaUser.id,
+    name,
+    email: supaUser.email || '',
+    role,
+    title,
+  };
+}
+
 /**
  * Lapisan Layanan Data Nyata CMS Harian Dialog
- * Menggunakan Supabase (`articles`, `ads_slots`, Storage `news-media`) saat dikonfigurasi,
- * serta browser `localStorage` persisten (tanpa data dummy/mock).
+ * Menggunakan Supabase Auth + Database (`profiles`, `articles`, `ads_slots`) + Storage (`news-media`),
+ * serta sinkronisasi `localStorage` tanpa data dummy.
  */
 export const cmsService = {
   // =========================================================================
-  // 0. SESI PENGGUNA RUANG REDAKSI
+  // 0. AUTENTIKASI & SESI PENGGUNA RUANG REDAKSI (SUPABASE AUTH + LOCAL)
   // =========================================================================
 
   getSavedSession(): AuthUser | null {
@@ -461,8 +643,242 @@ export const cmsService = {
     }
   },
 
+  async restoreSupabaseSessionAsync(): Promise<AuthUser | null> {
+    await initSupabaseRuntime();
+    const client = getSupabaseClient();
+    if (!client) {
+      return this.getSavedSession();
+    }
+
+    try {
+      const { data, error } = await client.auth.getSession();
+      if (error || !data.session?.user) {
+        return this.getSavedSession();
+      }
+      const user = await buildAuthUserFromSupabase(data.session.user);
+      this.saveSession(user);
+      return user;
+    } catch {
+      return this.getSavedSession();
+    }
+  },
+
+  async registerEditorialAccount(input: {
+    fullName: string;
+    email: string;
+    password: string;
+    role: UserRole;
+    title: string;
+  }): Promise<{
+    user: AuthUser | null;
+    syncedToSupabase: boolean;
+    requiresEmailConfirmation: boolean;
+    message?: string;
+  }> {
+    await initSupabaseRuntime();
+    const client = getSupabaseClient();
+
+    if (!client) {
+      throw new Error(
+        'Pendaftaran ke Supabase gagal karena VITE_SUPABASE_ANON_KEY belum terpasang di Secrets/Environment. Tambahkan key Supabase terlebih dahulu atau gunakan Mode Lokal Browser.'
+      );
+    }
+
+    const { data, error } = await client.auth.signUp({
+      email: input.email,
+      password: input.password,
+      options: {
+        data: {
+          full_name: input.fullName,
+          role: input.role,
+          title: input.title,
+        },
+      },
+    });
+
+    if (error) {
+      const msg = error.message || '';
+      if (/already registered|User already exists/i.test(msg)) {
+        throw new Error(
+          'Email ini sudah terdaftar di Supabase. Silakan pindah ke tab "Masuk Redaksi" untuk login.'
+        );
+      }
+      if (/rate limit/i.test(msg)) {
+        throw new Error(
+          'Batas pendaftaran email Supabase tercapai sementara. Coba lagi beberapa saat atau gunakan akun yang sudah terdaftar.'
+        );
+      }
+      throw new Error(`Gagal mendaftar ke Supabase Auth: ${msg}`);
+    }
+
+    if (!data.user) {
+      throw new Error('Supabase Auth tidak mengembalikan data pengguna.');
+    }
+
+    if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      throw new Error(
+        'Email ini sudah terdaftar di Supabase Auth. Silakan pindah ke tab "Masuk Redaksi" untuk login.'
+      );
+    }
+
+    // Simpan ke tabel public.profiles jika sesi aktif tersedia
+    if (data.session) {
+      try {
+        const { error: profileErr } = await client.from('profiles').upsert({
+          id: data.user.id,
+          email: input.email,
+          full_name: input.fullName,
+          role: input.role,
+          title: input.title,
+          updated_at: new Date().toISOString(),
+        });
+        if (
+          profileErr &&
+          profileErr.code !== 'PGRST205' &&
+          profileErr.code !== '42P01' &&
+          !/Could not find the table/i.test(profileErr.message || '')
+        ) {
+          throw new Error(
+            formatSupabaseError(profileErr, 'Akun auth terbuat, tetapi gagal menyimpan tabel profiles')
+          );
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('profiles')) {
+          throw err;
+        }
+      }
+
+      const authUser = await buildAuthUserFromSupabase(data.user, {
+        fullName: input.fullName,
+        role: input.role,
+        title: input.title,
+      });
+      this.saveSession(authUser);
+      return {
+        user: authUser,
+        syncedToSupabase: true,
+        requiresEmailConfirmation: false,
+      };
+    }
+
+    return {
+      user: null,
+      syncedToSupabase: true,
+      requiresEmailConfirmation: true,
+      message:
+        'Akun Super Admin / Redaksi berhasil terdaftar di Supabase Auth! Cek inbox email Anda untuk konfirmasi sebelum Masuk (atau nonaktifkan "Confirm email" di Supabase Dashboard -> Authentication -> Providers -> Email).',
+    };
+  },
+
+  async signInEditorialAccount(input: {
+    email: string;
+    password: string;
+  }): Promise<{ user: AuthUser; syncedToSupabase: boolean }> {
+    await initSupabaseRuntime();
+    const client = getSupabaseClient();
+
+    if (!client) {
+      throw new Error(
+        'Koneksi Supabase belum aktif (VITE_SUPABASE_ANON_KEY belum terpasang di Secrets/Environment).'
+      );
+    }
+
+    const { data, error } = await client.auth.signInWithPassword({
+      email: input.email,
+      password: input.password,
+    });
+
+    if (error) {
+      const msg = error.message || '';
+      if (/Invalid login credentials/i.test(msg)) {
+        throw new Error('Email atau kata sandi tidak cocok dengan akun Supabase Anda.');
+      }
+      if (/Email not confirmed/i.test(msg)) {
+        throw new Error(
+          'Email belum dikonfirmasi. Silakan klik tautan verifikasi di inbox email Anda terlebih dahulu.'
+        );
+      }
+      throw new Error(`Gagal masuk ke Supabase Auth: ${msg}`);
+    }
+
+    if (!data.user) {
+      throw new Error('Data pengguna tidak ditemukan dari Supabase Auth.');
+    }
+
+    const authUser = await buildAuthUserFromSupabase(data.user);
+    this.saveSession(authUser);
+    return { user: authUser, syncedToSupabase: true };
+  },
+
+  async signOutEditorialAsync(): Promise<void> {
+    this.clearSession();
+    const client = getSupabaseClient();
+    if (client) {
+      try {
+        await client.auth.signOut();
+      } catch {
+        // ignore signOut network error
+      }
+    }
+  },
+
+  async checkSupabaseHealthAsync(): Promise<SupabaseDiagnostics> {
+    await initSupabaseRuntime();
+    const client = getSupabaseClient();
+    const supabaseUrl = getSupabaseUrl();
+
+    if (!client) {
+      return {
+        configured: false,
+        supabaseUrl,
+        authenticatedUserEmail: null,
+        authenticatedUserId: null,
+        tables: {
+          articles: {
+            ok: false,
+            detail: 'VITE_SUPABASE_ANON_KEY / SUPABASE_ANON_KEY belum terpasang.',
+          },
+          ads_slots: { ok: false, detail: 'Menunggu ANON KEY.' },
+          profiles: { ok: false, detail: 'Menunggu ANON KEY.' },
+          storage_news_media: { ok: false, detail: 'Menunggu ANON KEY.' },
+        },
+      };
+    }
+
+    const { data: sessionData } = await client.auth.getSession();
+    const authUser = sessionData.session?.user;
+
+    const [articlesRes, adsRes, profilesRes, storageRes] = await Promise.all([
+      client.from('articles').select('id', { count: 'exact', head: true }),
+      client.from('ads_slots').select('slot_name', { count: 'exact', head: true }),
+      client.from('profiles').select('id', { count: 'exact', head: true }),
+      client.storage.from('news-media').list('articles', { limit: 1 }),
+    ]);
+
+    return {
+      configured: true,
+      supabaseUrl,
+      authenticatedUserEmail: authUser?.email || null,
+      authenticatedUserId: authUser?.id || null,
+      tables: {
+        articles: articlesRes.error
+          ? { ok: false, detail: articlesRes.error.message }
+          : { ok: true, detail: `Siap (${articlesRes.count ?? 0} baris)` },
+        ads_slots: adsRes.error
+          ? { ok: false, detail: adsRes.error.message }
+          : { ok: true, detail: `Siap (${adsRes.count ?? 0} slot)` },
+        profiles: profilesRes.error
+          ? { ok: false, detail: profilesRes.error.message }
+          : { ok: true, detail: `Siap (${profilesRes.count ?? 0} profil)` },
+        storage_news_media: storageRes.error
+          ? { ok: false, detail: storageRes.error.message }
+          : { ok: true, detail: 'Bucket news-media siap' },
+      },
+    };
+  },
+
   // =========================================================================
-  // 1. CRUD ARTIKEL & BERITA (Data Nyata — Tanpa Mock Data)
+  // 1. CRUD ARTIKEL & BERITA (Supabase + localStorage Persisten)
   // =========================================================================
 
   getAllArticles(): Article[] {
@@ -483,22 +899,34 @@ export const cmsService = {
     source: 'supabase' | 'localStorage';
     error?: string;
   }> {
+    await initSupabaseRuntime();
     const localItems = this.getAllArticles();
-    if (!supabase) {
+    const client = getSupabaseClient();
+    if (!client) {
       return { articles: localItems, source: 'localStorage' };
     }
 
     try {
-      const { data, error } = await supabase
+      let { data, error } = await client
         .from('articles')
         .select('*')
         .order('updated_at', { ascending: false });
+
+      if (
+        error &&
+        (error.code === '42703' ||
+          /column .*updated_at.* does not exist/i.test(error.message || ''))
+      ) {
+        const fallbackQuery = await client.from('articles').select('*');
+        data = fallbackQuery.data;
+        error = fallbackQuery.error;
+      }
 
       if (error) {
         return {
           articles: localItems,
           source: 'localStorage',
-          error: `Gagal memuat dari Supabase: ${error.message}`,
+          error: formatSupabaseError(error, 'Gagal memuat tabel articles'),
         };
       }
 
@@ -515,11 +943,13 @@ export const cmsService = {
   },
 
   async fetchPublishedArticles(): Promise<Article[]> {
+    await initSupabaseRuntime();
     const localPublished = this.getPublishedArticles();
-    if (!supabase) return localPublished;
+    const client = getSupabaseClient();
+    if (!client) return localPublished;
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await client
         .from('articles')
         .select('*')
         .eq('status', 'published')
@@ -536,11 +966,13 @@ export const cmsService = {
   },
 
   async fetchArticleBySlug(slug: string): Promise<Article | null> {
+    await initSupabaseRuntime();
     const localMatch = this.getAllArticles().find((a) => a.slug === slug) || null;
-    if (!supabase) return localMatch;
+    const client = getSupabaseClient();
+    if (!client) return localMatch;
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await client
         .from('articles')
         .select('*')
         .eq('slug', slug)
@@ -560,6 +992,7 @@ export const cmsService = {
     payload: Omit<Article, 'id' | 'slug' | 'updatedAt' | 'views' | 'swipeOrder'>,
     thumbnailFile?: File | null
   ): Promise<{ articles: Article[]; syncedToSupabase: boolean }> {
+    await initSupabaseRuntime();
     if (!payload.title.trim()) {
       throw new Error('Judul artikel wajib diisi.');
     }
@@ -583,7 +1016,8 @@ export const cmsService = {
     const baseSlug = slugifyTitle(enrichedPayload.title) || `berita-${Date.now()}`;
     const uniqueSlug = `${baseSlug}-${Date.now().toString(36).slice(-4)}`;
 
-    if (supabase) {
+    const client = getSupabaseClient();
+    if (client) {
       const dbRow = mapArticleToSupabasePayload(
         {
           ...enrichedPayload,
@@ -594,19 +1028,8 @@ export const cmsService = {
         { includeSlug: true }
       );
 
-      const { data, error } = await supabase
-        .from('articles')
-        .insert(dbRow)
-        .select('*')
-        .single();
-
-      if (error || !data) {
-        throw new Error(
-          `Gagal menyimpan artikel ke Supabase: ${error?.message || 'Respons kosong'}`
-        );
-      }
-
-      const inserted = mapRowToArticle(data as SupabaseRow);
+      const savedRow = await mutateArticleWithSchemaFallback('insert', dbRow);
+      const inserted = mapRowToArticle(savedRow);
       const next = [inserted, ...current];
       safeWriteStorage(STORAGE_KEYS.ARTICLES, next);
       return { articles: next, syncedToSupabase: true };
@@ -635,6 +1058,7 @@ export const cmsService = {
     patch: Partial<Article>,
     thumbnailFile?: File | null
   ): Promise<{ articles: Article[]; syncedToSupabase: boolean }> {
+    await initSupabaseRuntime();
     let resolvedPatch = { ...patch };
     if (thumbnailFile) {
       const uploaded = await uploadNewsImage(thumbnailFile, 'articles');
@@ -647,7 +1071,8 @@ export const cmsService = {
       throw new Error('Artikel yang ingin diperbarui tidak ditemukan.');
     }
 
-    if (supabase) {
+    const client = getSupabaseClient();
+    if (client) {
       const dbPatch = mapArticleToSupabasePayload(resolvedPatch, {
         includeSlug: Boolean(resolvedPatch.title),
       });
@@ -655,19 +1080,9 @@ export const cmsService = {
         dbPatch.slug = `${slugifyTitle(resolvedPatch.title)}-${id.slice(-4)}`;
       }
 
-      const { data, error } = await supabase
-        .from('articles')
-        .update(dbPatch)
-        .eq('id', id)
-        .select('*')
-        .maybeSingle();
-
-      if (error) {
-        throw new Error(`Gagal memperbarui artikel di Supabase: ${error.message}`);
-      }
-
-      const mapped = data
-        ? mapRowToArticle(data as SupabaseRow)
+      const savedRow = await mutateArticleWithSchemaFallback('update', dbPatch, id);
+      const mapped = savedRow.id
+        ? mapRowToArticle(savedRow)
         : {
             ...target,
             ...resolvedPatch,
@@ -723,9 +1138,10 @@ export const cmsService = {
     const updated = current.map((a) => (a.id === id ? { ...a, views: nextViews } : a));
     safeWriteStorage(STORAGE_KEYS.ARTICLES, updated);
 
-    if (supabase) {
+    const client = getSupabaseClient();
+    if (client) {
       try {
-        await supabase.from('articles').update({ views: nextViews }).eq('id', id);
+        await client.from('articles').update({ views: nextViews }).eq('id', id);
       } catch {
         // Non-critical analytics update
       }
@@ -734,10 +1150,12 @@ export const cmsService = {
   },
 
   async deleteArticleAsync(id: string): Promise<Article[]> {
-    if (supabase) {
-      const { error } = await supabase.from('articles').delete().eq('id', id);
+    await initSupabaseRuntime();
+    const client = getSupabaseClient();
+    if (client) {
+      const { error } = await client.from('articles').delete().eq('id', id);
       if (error) {
-        throw new Error(`Gagal menghapus artikel di Supabase: ${error.message}`);
+        throw new Error(formatSupabaseError(error, 'Gagal menghapus artikel di Supabase'));
       }
     }
     const updatedLocal = this.getAllArticles().filter((a) => a.id !== id);
@@ -761,6 +1179,7 @@ export const cmsService = {
     id: string,
     direction: 'up' | 'down'
   ): Promise<Article[]> {
+    await initSupabaseRuntime();
     const all = this.getAllArticles();
     const publishedSorted = all
       .filter((a) => a.status === 'published')
@@ -782,7 +1201,7 @@ export const cmsService = {
       return a;
     });
 
-    const client = supabase;
+    const client = getSupabaseClient();
     if (client) {
       const results = await Promise.all([
         client
@@ -796,7 +1215,7 @@ export const cmsService = {
       ]);
       const failed = results.find((r) => r.error);
       if (failed?.error) {
-        throw new Error(`Gagal mengubah urutan di Supabase: ${failed.error.message}`);
+        throw new Error(formatSupabaseError(failed.error, 'Gagal mengubah urutan di Supabase'));
       }
     }
 
@@ -821,18 +1240,20 @@ export const cmsService = {
     source: 'supabase' | 'localStorage';
     error?: string;
   }> {
+    await initSupabaseRuntime();
     const localFallback = this.getAdSettings();
-    if (!supabase) {
+    const client = getSupabaseClient();
+    if (!client) {
       return { adSettings: localFallback, source: 'localStorage' };
     }
 
     try {
-      const { data, error } = await supabase.from('ads_slots').select('*');
+      const { data, error } = await client.from('ads_slots').select('*');
       if (error) {
         return {
           adSettings: localFallback,
           source: 'localStorage',
-          error: `Gagal memuat pengaturan iklan dari Supabase: ${error.message}`,
+          error: formatSupabaseError(error, 'Gagal memuat pengaturan iklan'),
         };
       }
       if (!data || data.length === 0) {
@@ -855,6 +1276,7 @@ export const cmsService = {
   },
 
   async saveAdSettingsAsync(next: AdSettings): Promise<AdSettings> {
+    await initSupabaseRuntime();
     await syncAdsSlotsToSupabase(next);
     safeWriteStorage(STORAGE_KEYS.AD_SETTINGS, next);
     return next;

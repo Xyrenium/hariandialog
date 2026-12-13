@@ -18,6 +18,30 @@ async function startServer() {
     res.json({ ok: true, service: 'harian-dialog-cms' });
   });
 
+  // Public client configuration (never exposes private service_role or Gemini keys)
+  app.get('/api/public-config', (_req, res) => {
+    const supabaseUrl =
+      process.env.VITE_SUPABASE_URL?.trim() ||
+      process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ||
+      process.env.SUPABASE_URL?.trim() ||
+      'https://opfepmzewugjruxjedks.supabase.co';
+    const supabaseAnonKey =
+      process.env.VITE_SUPABASE_ANON_KEY?.trim() ||
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
+      process.env.SUPABASE_ANON_KEY?.trim() ||
+      process.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+      '';
+
+    res.json({
+      supabaseUrl,
+      supabaseAnonKey,
+      supabaseConfigured: Boolean(
+        supabaseUrl && supabaseAnonKey && !supabaseAnonKey.includes('MY_SUPABASE')
+      ),
+    });
+  });
+
   // Server-side Gemini API route for IG Post Generator
   app.post('/api/gemini/ig-post', async (req, res) => {
     const apiKey = process.env.GEMINI_API_KEY;
