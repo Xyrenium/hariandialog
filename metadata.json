@@ -1,0 +1,6 @@
+{
+  "name": "Harian Dialog — Portal Berita & Redaksi CMS",
+  "description": "Prototipe portal berita modern Harian Dialog dengan Mode Swipe Berita dan Dashboard Ruang Redaksi CMS terintegrasi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

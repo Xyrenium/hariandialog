@@ -1,0 +1,388 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ClipboardCheck,
+  PenSquare,
+  Instagram,
+  Megaphone,
+  Newspaper,
+  Clock,
+  Smartphone,
+  Wallet,
+  ArrowUpRight,
+  Zap,
+  LogOut,
+  RotateCcw,
+  Sun,
+  Moon,
+} from 'lucide-react';
+import {
+  AdSettings,
+  AdminMenu,
+  Article,
+  AuthUser,
+  SponsorBanner,
+} from '../types/news';
+import { ApprovalQueuePanel } from './admin/ApprovalQueuePanel';
+import { ArticleEditorPanel } from './admin/ArticleEditorPanel';
+import { SwipeManagerPanel } from './admin/SwipeManagerPanel';
+import { IgGeneratorPanel } from './admin/IgGeneratorPanel';
+import { AdManagerPanel } from './admin/AdManagerPanel';
+import { BrandLogo } from './BrandLogo';
+
+interface AdminDashboardViewProps {
+  currentUser: AuthUser;
+  articles: Article[];
+  adSettings: AdSettings;
+  darkMode: boolean;
+  onToggleDarkMode: () => void;
+  onLogout: () => void;
+  onPreviewPortal: () => void;
+  onApproveAndPublish: (id: string, note: string) => void;
+  onReturnToReporter: (id: string, note: string) => void;
+  onResubmitForReview: (id: string) => void;
+  onSchedule: (id: string, scheduledAt: string, note: string) => void;
+  onToggleChecklist: (id: string, field: keyof Article['checklist']) => void;
+  onSaveArticle: (
+    payload: Omit<Article, 'id' | 'slug' | 'updatedAt' | 'views' | 'swipeOrder'>,
+    editingId?: string
+  ) => void;
+  onDeleteArticle: (id: string) => void;
+  onReorderSwipe: (id: string, direction: 'up' | 'down') => void;
+  onUpdateSwipe: (
+    id: string,
+    patch: { swipeSummary?: string; swipeActive?: boolean }
+  ) => void;
+  onSaveAdSettings: (next: AdSettings) => void;
+  onAddSponsor: (banner: Omit<SponsorBanner, 'id'>) => void;
+  onToggleSponsor: (id: string, active: boolean) => void;
+  onDeleteSponsor: (id: string) => void;
+  onResetDemoData: () => void;
+  onNotify: (msg: string) => void;
+}
+
+const ROLE_LABELS = {
+  wartawan: 'Wartawan',
+  redaktur: 'Redaktur / Editor',
+  super_admin: 'Super Admin',
+};
+
+export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
+  currentUser,
+  articles,
+  adSettings,
+  darkMode,
+  onToggleDarkMode,
+  onLogout,
+  onPreviewPortal,
+  onApproveAndPublish,
+  onReturnToReporter,
+  onResubmitForReview,
+  onSchedule,
+  onToggleChecklist,
+  onSaveArticle,
+  onDeleteArticle,
+  onReorderSwipe,
+  onUpdateSwipe,
+  onSaveAdSettings,
+  onAddSponsor,
+  onToggleSponsor,
+  onDeleteSponsor,
+  onResetDemoData,
+  onNotify,
+}) => {
+  const defaultMenu: AdminMenu =
+    currentUser.role === 'wartawan' ? 'editor' : 'approval';
+  const [activeMenu, setActiveMenu] = useState<AdminMenu>(defaultMenu);
+  const [editingArticle, setEditingArticle] = useState<Article | null>(null);
+
+  const publishedCount = articles.filter((a) => a.status === 'published').length;
+  const pendingCount = articles.filter(
+    (a) => a.status === 'pending_review' || a.status === 'rejected'
+  ).length;
+  const activeSwipeCount = articles.filter(
+    (a) => a.status === 'published' && a.swipeActive
+  ).length;
+
+  const allMenuItems: {
+    id: AdminMenu;
+    label: string;
+    desc: string;
+    icon: React.ReactNode;
+    roles: AuthUser['role'][];
+  }[] = [
+    {
+      id: 'approval',
+      label: 'Approval & Antrean Redaksi',
+      desc: 'Review & status naskah',
+      icon: <ClipboardCheck className="h-4 w-4 shrink-0" />,
+      roles: ['wartawan', 'redaktur', 'super_admin'],
+    },
+    {
+      id: 'editor',
+      label: 'Editor Artikel & Swipe Summary',
+      desc: 'Tulis berita & validasi',
+      icon: <PenSquare className="h-4 w-4 shrink-0" />,
+      roles: ['wartawan', 'redaktur', 'super_admin'],
+    },
+    {
+      id: 'swipe-manager',
+      label: 'Kelola Swipe Berita',
+      desc: 'Urutan & status slide aktif',
+      icon: <Zap className="h-4 w-4 shrink-0" />,
+      roles: ['redaktur', 'super_admin'],
+    },
+    {
+      id: 'ig-generator',
+      label: 'AI Generator: Artikel ke IG Post',
+      desc: 'Gemini AI & export PNG 4:5',
+      icon: <Instagram className="h-4 w-4 shrink-0" />,
+      roles: ['redaktur', 'super_admin'],
+    },
+    {
+      id: 'ads',
+      label: 'Manajemen Iklan & AdSense',
+      desc: 'Slot AdSense & banner sponsor',
+      icon: <Megaphone className="h-4 w-4 shrink-0" />,
+      roles: ['super_admin'],
+    },
+  ];
+
+  const allowedMenuItems = allMenuItems.filter((item) =>
+    item.roles.includes(currentUser.role)
+  );
+
+  useEffect(() => {
+    if (!allowedMenuItems.some((m) => m.id === activeMenu)) {
+      setActiveMenu(defaultMenu);
+    }
+  }, [currentUser.role]);
+
+  const stats = [
+    {
+      label: 'Artikel Tayang (Published)',
+      value: publishedCount.toLocaleString('id-ID'),
+      sub: 'Tersinkronisasi ke portal publik',
+      icon: <Newspaper className="h-4 w-4 text-[#C81E1E]" />,
+    },
+    {
+      label: 'Antrean Review / Revisi',
+      value: String(pendingCount),
+      sub: 'Menunggu tindakan meja redaktur',
+      icon: <Clock className="h-4 w-4 text-[#F97316]" />,
+    },
+    {
+      label: 'Slide Swipe Berita Aktif',
+      value: String(activeSwipeCount),
+      sub: `Iklan tiap ${adSettings.swipeAdFrequency} slide`,
+      icon: <Smartphone className="h-4 w-4 text-emerald-600" />,
+    },
+    {
+      label: 'Estimasi Revenue AdSense',
+      value: 'Rp 18,4 Jt',
+      sub: `${adSettings.sponsorBanners.filter((b) => b.active).length} sponsor mandiri aktif`,
+      icon: <Wallet className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />,
+    },
+  ];
+
+  const activeMenuInfo = allowedMenuItems.find((m) => m.id === activeMenu);
+
+  return (
+    <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#0B0F19] text-[#111827] dark:text-neutral-100">
+      <div className="mx-auto flex max-w-[1440px] flex-col lg:flex-row">
+        {/* Left Sidebar */}
+        <aside className="w-full lg:w-[280px] shrink-0 border-b lg:border-b-0 lg:border-r border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] p-4 sm:p-5 flex flex-col justify-between">
+          <div>
+            <div className="mb-5 flex flex-col items-start gap-2 border-b border-neutral-200 dark:border-neutral-800 pb-4">
+              <BrandLogo size="md" />
+              <div className="flex w-full items-center justify-between">
+                <p className="text-xs font-bold text-neutral-700 dark:text-neutral-300">
+                  Ruang Redaksi CMS
+                </p>
+                <span className="rounded bg-[#C81E1E]/10 px-2 py-0.5 text-[10px] font-bold text-[#C81E1E] dark:text-orange-400">
+                  {ROLE_LABELS[currentUser.role]}
+                </span>
+              </div>
+            </div>
+
+            <nav aria-label="Menu Ruang Redaksi" className="space-y-1.5">
+              {allowedMenuItems.map((item) => {
+                const isActive = activeMenu === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => setActiveMenu(item.id)}
+                    className={`w-full flex items-start gap-3 rounded-xl px-3.5 py-3 text-left transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-[#C81E1E] text-white shadow-sm'
+                        : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                    }`}
+                  >
+                    <span className="mt-0.5">{item.icon}</span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold leading-snug">{item.label}</p>
+                      <p
+                        className={`mt-0.5 text-[11px] truncate ${
+                          isActive ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
+                        }`}
+                      >
+                        {item.desc}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+
+          <div className="mt-6 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/60 p-4 space-y-3">
+            <div>
+              <p className="text-xs font-bold text-neutral-900 dark:text-white">
+                {currentUser.name}
+              </p>
+              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                {currentUser.title}
+              </p>
+            </div>
+            <div className="flex flex-col gap-2">
+              <button
+                onClick={onPreviewPortal}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 py-2 text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:border-[#C81E1E] hover:text-[#C81E1E] transition-colors cursor-pointer"
+              >
+                <span>Lihat Portal Publik</span>
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </button>
+              <button
+                onClick={onLogout}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 py-2 text-xs font-semibold text-rose-700 dark:text-rose-400 hover:bg-rose-500/20 transition-colors cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Keluar / Ganti Peran</span>
+              </button>
+            </div>
+          </div>
+        </aside>
+
+        {/* Main Workspace */}
+        <div className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-neutral-200 dark:border-neutral-800 pb-4">
+            <div>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                Ruang Redaksi /{' '}
+                <span className="font-semibold text-neutral-900 dark:text-white">
+                  {activeMenuInfo?.label}
+                </span>
+              </p>
+              <h1 className="mt-1 font-editorial text-2xl font-bold text-neutral-900 dark:text-white">
+                {activeMenuInfo?.label}
+              </h1>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={onToggleDarkMode}
+                aria-label="Ganti Mode Terang/Gelap"
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer"
+              >
+                {darkMode ? <Sun className="h-4 w-4 text-orange-400" /> : <Moon className="h-4 w-4" />}
+              </button>
+              <button
+                onClick={onResetDemoData}
+                title="Kembalikan data awal"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-xs font-semibold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Reset Data</span>
+              </button>
+              <button
+                onClick={() => {
+                  setEditingArticle(null);
+                  setActiveMenu('editor');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#111827] dark:bg-[#C81E1E] px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 transition-opacity whitespace-nowrap cursor-pointer"
+              >
+                <PenSquare className="h-3.5 w-3.5" />
+                <span>Tulis Berita Baru</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 4 KPI Stat Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            {stats.map((st) => (
+              <div
+                key={st.label}
+                className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] p-4"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                    {st.label}
+                  </span>
+                  {st.icon}
+                </div>
+                <p className="mt-2 font-mono-tabular text-2xl font-bold text-neutral-900 dark:text-white">
+                  {st.value}
+                </p>
+                <p className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">
+                  {st.sub}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          {activeMenu === 'approval' && (
+            <ApprovalQueuePanel
+              articles={articles}
+              userRole={currentUser.role}
+              onApproveAndPublish={onApproveAndPublish}
+              onReturnToReporter={onReturnToReporter}
+              onResubmitForReview={onResubmitForReview}
+              onSchedule={onSchedule}
+              onToggleChecklist={onToggleChecklist}
+              onEditArticle={(art) => {
+                setEditingArticle(art);
+                setActiveMenu('editor');
+              }}
+              onDeleteArticle={onDeleteArticle}
+            />
+          )}
+
+          {activeMenu === 'editor' && (
+            <ArticleEditorPanel
+              userRole={currentUser.role}
+              defaultAuthor={currentUser.name}
+              editingArticle={editingArticle}
+              onCancelEdit={() => setEditingArticle(null)}
+              onSaveArticle={(payload, editingId) => {
+                onSaveArticle(payload, editingId);
+                setEditingArticle(null);
+                setActiveMenu('approval');
+              }}
+            />
+          )}
+
+          {activeMenu === 'swipe-manager' && (
+            <SwipeManagerPanel
+              articles={articles}
+              onReorder={onReorderSwipe}
+              onUpdateSwipe={onUpdateSwipe}
+            />
+          )}
+
+          {activeMenu === 'ig-generator' && (
+            <IgGeneratorPanel articles={articles} onNotify={onNotify} />
+          )}
+
+          {activeMenu === 'ads' && (
+            <AdManagerPanel
+              adSettings={adSettings}
+              onSaveAdSettings={onSaveAdSettings}
+              onAddSponsor={onAddSponsor}
+              onToggleSponsor={onToggleSponsor}
+              onDeleteSponsor={onDeleteSponsor}
+              onNotify={onNotify}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
