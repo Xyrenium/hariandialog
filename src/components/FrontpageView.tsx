@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { AdSettings, Article, AuthUser, NewsCategory } from '../types/news';
 import { NEWS_CATEGORIES, POPULAR_TAGS } from '../data/mockNews';
+import { sanitizeHttpUrl } from '../services/cmsService';
 import { NewsVisual } from './NewsVisual';
 import { InfoModalType } from './EditorialModals';
 import { BrandLogo } from './BrandLogo';
@@ -166,10 +167,9 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
             </div>
             {headerSponsor ? (
               <a
-                href={headerSponsor.targetUrl}
-                onClick={(e) => {
-                  e.preventDefault();
-                }}
+                href={sanitizeHttpUrl(headerSponsor.targetUrl)}
+                target="_blank"
+                rel="noopener noreferrer"
                 className="flex h-[90px] w-full items-center justify-between overflow-hidden rounded-lg border border-neutral-200 dark:border-neutral-700 bg-gradient-to-r from-[#111827] via-[#1E293B] to-[#C81E1E] px-5 text-white hover:opacity-95 transition-opacity"
               >
                 {headerSponsor.imageUrl ? (
@@ -662,10 +662,9 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
               </div>
               {sidebarSponsor ? (
                 <a
-                  href={sidebarSponsor.targetUrl}
-                  onClick={(e) => {
-                    e.preventDefault();
-                  }}
+                  href={sanitizeHttpUrl(sidebarSponsor.targetUrl)}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="block overflow-hidden rounded-lg border border-neutral-200 dark:border-neutral-700 bg-gradient-to-br from-[#111827] via-[#1F2937] to-[#9A3412] p-5 text-white hover:opacity-95 transition-opacity"
                 >
                   {sidebarSponsor.imageUrl ? (

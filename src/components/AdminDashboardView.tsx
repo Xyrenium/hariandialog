@@ -44,8 +44,9 @@ interface AdminDashboardViewProps {
   onToggleChecklist: (id: string, field: keyof Article['checklist']) => void;
   onSaveArticle: (
     payload: Omit<Article, 'id' | 'slug' | 'updatedAt' | 'views' | 'swipeOrder'>,
-    editingId?: string
-  ) => void;
+    editingId?: string,
+    thumbnailFile?: File | null
+  ) => Promise<void> | void;
   onDeleteArticle: (id: string) => void;
   onReorderSwipe: (id: string, direction: 'up' | 'down') => void;
   onUpdateSwipe: (
@@ -53,7 +54,10 @@ interface AdminDashboardViewProps {
     patch: { swipeSummary?: string; swipeActive?: boolean }
   ) => void;
   onSaveAdSettings: (next: AdSettings) => void;
-  onAddSponsor: (banner: Omit<SponsorBanner, 'id'>) => void;
+  onAddSponsor: (
+    banner: Omit<SponsorBanner, 'id'>,
+    bannerFile?: File | null
+  ) => Promise<void> | void;
   onToggleSponsor: (id: string, active: boolean) => void;
   onDeleteSponsor: (id: string) => void;
   onResetDemoData: () => void;
@@ -351,8 +355,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               defaultAuthor={currentUser.name}
               editingArticle={editingArticle}
               onCancelEdit={() => setEditingArticle(null)}
-              onSaveArticle={(payload, editingId) => {
-                onSaveArticle(payload, editingId);
+              onSaveArticle={async (payload, editingId, thumbnailFile) => {
+                await onSaveArticle(payload, editingId, thumbnailFile);
                 setEditingArticle(null);
                 setActiveMenu('approval');
               }}

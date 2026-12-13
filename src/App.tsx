@@ -51,18 +51,34 @@ export default function App() {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
 
-  // Support deep-linking via ?artikel=slug
+  // Hydrate articles & ads_slots from Supabase (safe fallback to localStorage/dummy data)
+  useEffect(() => {
+    let active = true;
+    cmsService.fetchArticles().then(({ articles: loaded }) => {
+      if (active) setArticles(loaded);
+    });
+    cmsService.fetchAdSettings().then(({ adSettings: loadedAds }) => {
+      if (active) setAdSettings(loadedAds);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Support deep-linking via ?artikel=slug (with Supabase slug lookup)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const slug = params.get('artikel');
     if (slug) {
-      const found = articles.find(
-        (a) => a.slug === slug && a.status === 'published'
-      );
-      if (found) {
-        setSelectedArticleId(found.id);
-        setActiveView('article');
-      }
+      cmsService.fetchArticleBySlug(slug).then((found) => {
+        if (found && found.status === 'published') {
+          setArticles((prev) =>
+            prev.some((a) => a.id === found.id) ? prev : [found, ...prev]
+          );
+          setSelectedArticleId(found.id);
+          setActiveView('article');
+        }
+      });
     }
   }, []);
 
@@ -110,47 +126,63 @@ export default function App() {
     showToast(`Tautan berita "${title.slice(0, 42)}..." siap dibagikan.`);
   };
 
-  // CMS CRUD Handlers powered by cmsService
-  const handleApproveAndPublish = (id: string, note: string) => {
-    const next = cmsService.updateArticleStatus(id, 'published', {
-      editorNote: note,
-      publishedAt: '13 Des 2026, Baru Tayang',
-    });
+  // CMS CRUD Handlers powered by cmsService (Supabase + safe fallback)
+  const handleApproveAndPublish = async (id: string, note: string) => {
+    const { articles: next, syncedToSupabase } =
+      await cmsService.updateArticleStatusAsync(id, 'published', {
+        editorNote: note,
+        publishedAt: 'Baru Tayang',
+      });
     setArticles(next);
-    showToast('Naskah disetujui dan langsung tayang di Portal & Mode Swipe Berita!');
+    showToast(
+      syncedToSupabase
+        ? 'Naskah disetujui, tersimpan ke Supabase & tayang di Portal!'
+        : 'Naskah disetujui dan langsung tayang di Portal & Mode Swipe Berita!'
+    );
   };
 
-  const handleReturnToReporter = (id: string, note: string) => {
-    const next = cmsService.updateArticleStatus(id, 'rejected', {
-      editorNote: note || 'Mohon lengkapi verifikasi narasumber sebelum tayang.',
-    });
+  const handleReturnToReporter = async (id: string, note: string) => {
+    const { articles: next } = await cmsService.updateArticleStatusAsync(
+      id,
+      'rejected',
+      {
+        editorNote: note || 'Mohon lengkapi verifikasi narasumber sebelum tayang.',
+      }
+    );
     setArticles(next);
     showToast('Naskah dikembalikan ke wartawan dengan catatan revisi.');
   };
 
-  const handleResubmitForReview = (id: string) => {
-    const next = cmsService.updateArticleStatus(id, 'pending_review');
+  const handleResubmitForReview = async (id: string) => {
+    const { articles: next } = await cmsService.updateArticleStatusAsync(
+      id,
+      'pending_review'
+    );
     setArticles(next);
     showToast('Naskah dikirim kembali ke antrean review redaktur.');
   };
 
-  const handleSchedule = (id: string, scheduledAt: string, note: string) => {
-    const next = cmsService.updateArticleStatus(id, 'published', {
-      scheduledAt,
-      editorNote: note,
-      publishedAt: `Terjadwal (${scheduledAt.replace('T', ' ')})`,
-    });
+  const handleSchedule = async (id: string, scheduledAt: string, note: string) => {
+    const { articles: next } = await cmsService.updateArticleStatusAsync(
+      id,
+      'published',
+      {
+        scheduledAt,
+        editorNote: note,
+        publishedAt: `Terjadwal (${scheduledAt.replace('T', ' ')})`,
+      }
+    );
     setArticles(next);
     showToast(`Naskah dijadwalkan tayang pada ${scheduledAt.replace('T', ' ')}.`);
   };
 
-  const handleToggleChecklist = (
+  const handleToggleChecklist = async (
     id: string,
     field: keyof Article['checklist']
   ) => {
     const target = articles.find((a) => a.id === id);
     if (!target) return;
-    const next = cmsService.updateArticle(id, {
+    const { articles: next } = await cmsService.updateArticleAsync(id, {
       checklist: {
         ...target.checklist,
         [field]: !target.checklist[field],
@@ -159,68 +191,94 @@ export default function App() {
     setArticles(next);
   };
 
-  const handleSaveArticle = (
+  const handleSaveArticle = async (
     payload: Omit<Article, 'id' | 'slug' | 'updatedAt' | 'views' | 'swipeOrder'>,
-    editingId?: string
+    editingId?: string,
+    thumbnailFile?: File | null
   ) => {
-    if (editingId) {
-      const next = cmsService.updateArticle(editingId, payload);
-      setArticles(next);
-      showToast('Perubahan artikel berhasil disimpan ke database lokal.');
-    } else {
-      const next = cmsService.createArticle(payload);
-      setArticles(next);
+    try {
+      if (editingId) {
+        const { articles: next, syncedToSupabase } =
+          await cmsService.updateArticleAsync(editingId, payload, thumbnailFile);
+        setArticles(next);
+        showToast(
+          syncedToSupabase
+            ? 'Perubahan artikel tersimpan ke Supabase.'
+            : 'Perubahan artikel berhasil disimpan ke penyimpanan lokal.'
+        );
+      } else {
+        const { articles: next, syncedToSupabase } =
+          await cmsService.createArticleAsync(payload, thumbnailFile);
+        setArticles(next);
+        const suffix = syncedToSupabase ? ' (Tersinkron ke Supabase)' : '';
+        showToast(
+          payload.status === 'published'
+            ? `Artikel baru berhasil diterbitkan ke Portal & Swipe Berita!${suffix}`
+            : payload.status === 'draft'
+            ? `Draft artikel berhasil disimpan.${suffix}`
+            : `Artikel baru berhasil dikirim ke Antrean Review Redaksi.${suffix}`
+        );
+      }
+    } catch (err) {
       showToast(
-        payload.status === 'published'
-          ? 'Artikel baru berhasil diterbitkan ke Portal & Swipe Berita!'
-          : payload.status === 'draft'
-          ? 'Draft artikel berhasil disimpan.'
-          : 'Artikel baru berhasil dikirim ke Antrean Review Redaksi.'
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengunggah gambar atau menyimpan artikel.'
       );
     }
   };
 
-  const handleDeleteArticle = (id: string) => {
-    const next = cmsService.deleteArticle(id);
+  const handleDeleteArticle = async (id: string) => {
+    const next = await cmsService.deleteArticleAsync(id);
     setArticles(next);
     showToast('Artikel telah dihapus dari penyimpanan.');
   };
 
-  const handleReorderSwipe = (id: string, direction: 'up' | 'down') => {
-    const next = cmsService.reorderSwipeArticle(id, direction);
+  const handleReorderSwipe = async (id: string, direction: 'up' | 'down') => {
+    const next = await cmsService.reorderSwipeArticleAsync(id, direction);
     setArticles(next);
     showToast('Urutan slide Swipe Berita diperbarui.');
   };
 
-  const handleUpdateSwipe = (
+  const handleUpdateSwipe = async (
     id: string,
     patch: { swipeSummary?: string; swipeActive?: boolean }
   ) => {
-    const next = cmsService.updateSwipeConfig(id, patch);
+    const next = await cmsService.updateSwipeConfigAsync(id, patch);
     setArticles(next);
     showToast('Konfigurasi slide Swipe Berita disimpan.');
   };
 
-  const handleSaveAdSettings = (next: AdSettings) => {
-    const saved = cmsService.saveAdSettings(next);
+  const handleSaveAdSettings = async (next: AdSettings) => {
+    setAdSettings(next);
+    const saved = await cmsService.saveAdSettingsAsync(next);
     setAdSettings(saved);
   };
 
-  const handleAddSponsor = (banner: Omit<SponsorBanner, 'id'>) => {
-    const saved = cmsService.addSponsorBanner(banner);
-    setAdSettings(saved);
-    showToast(
-      `Banner sponsor "${banner.clientName}" aktif di posisi ${banner.position.toUpperCase()}.`
-    );
+  const handleAddSponsor = async (
+    banner: Omit<SponsorBanner, 'id'>,
+    bannerFile?: File | null
+  ) => {
+    try {
+      const saved = await cmsService.addSponsorBannerAsync(banner, bannerFile);
+      setAdSettings(saved);
+      showToast(
+        `Banner sponsor "${banner.clientName}" aktif di posisi ${banner.position.toUpperCase()}.`
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal mengunggah gambar banner sponsor.'
+      );
+    }
   };
 
-  const handleToggleSponsor = (id: string, active: boolean) => {
-    const saved = cmsService.updateSponsorBanner(id, { active });
+  const handleToggleSponsor = async (id: string, active: boolean) => {
+    const saved = await cmsService.updateSponsorBannerAsync(id, { active });
     setAdSettings(saved);
   };
 
-  const handleDeleteSponsor = (id: string) => {
-    const saved = cmsService.deleteSponsorBanner(id);
+  const handleDeleteSponsor = async (id: string) => {
+    const saved = await cmsService.deleteSponsorBannerAsync(id);
     setAdSettings(saved);
     showToast('Banner sponsor dihapus.');
   };

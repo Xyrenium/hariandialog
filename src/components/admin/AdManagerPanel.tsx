@@ -15,7 +15,10 @@ import { AdSettings, SponsorBanner } from '../../types/news';
 interface AdManagerPanelProps {
   adSettings: AdSettings;
   onSaveAdSettings: (next: AdSettings) => void;
-  onAddSponsor: (banner: Omit<SponsorBanner, 'id'>) => void;
+  onAddSponsor: (
+    banner: Omit<SponsorBanner, 'id'>,
+    bannerFile?: File | null
+  ) => Promise<void> | void;
   onToggleSponsor: (id: string, active: boolean) => void;
   onDeleteSponsor: (id: string) => void;
   onNotify: (msg: string) => void;
@@ -40,6 +43,8 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
   const [startDate, setStartDate] = useState('2026-12-11');
   const [endDate, setEndDate] = useState('2026-12-31');
   const [uploadedImage, setUploadedImage] = useState<string>('');
+  const [bannerFile, setBannerFile] = useState<File | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -62,6 +67,7 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
       return;
     }
 
+    setBannerFile(file);
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -71,11 +77,17 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleAddSponsor = (e: React.FormEvent) => {
+  const handleAddSponsor = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setFormError(null);
     if (!bannerTitle.trim() || !clientName.trim()) {
       setFormError('Nama klien dan pesan kampanye wajib diisi.');
+      return;
+    }
+    const cleanUrl = targetUrl.trim() || 'https://hariandialog.co.id';
+    if (!/^https?:\/\//i.test(cleanUrl)) {
+      setFormError('URL tujuan harus menggunakan protokol http:// atau https:// yang valid.');
       return;
     }
     if (startDate > endDate) {
@@ -83,17 +95,26 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
       return;
     }
 
-    onAddSponsor({
-      title: bannerTitle.trim(),
-      clientName: clientName.trim(),
-      imageUrl: uploadedImage,
-      targetUrl: targetUrl.trim() || 'https://hariandialog.co.id',
-      position,
-      startDate,
-      endDate,
-      active: true,
-    });
-    setUploadedImage('');
+    setIsSubmitting(true);
+    try {
+      await onAddSponsor(
+        {
+          title: bannerTitle.trim(),
+          clientName: clientName.trim(),
+          imageUrl: uploadedImage,
+          targetUrl: cleanUrl,
+          position,
+          startDate,
+          endDate,
+          active: true,
+        },
+        bannerFile
+      );
+      setUploadedImage('');
+      setBannerFile(null);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -406,7 +427,10 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
               />
               <button
                 type="button"
-                onClick={() => setUploadedImage('')}
+                onClick={() => {
+                  setUploadedImage('');
+                  setBannerFile(null);
+                }}
                 aria-label="Hapus Preview Banner"
                 className="absolute top-3 right-3 rounded-full bg-black/70 p-1 text-white hover:bg-[#C81E1E] cursor-pointer"
               >
@@ -429,10 +453,11 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
 
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#C81E1E] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#991B1B] transition-colors cursor-pointer"
+              disabled={isSubmitting}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#C81E1E] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#991B1B] transition-colors cursor-pointer disabled:opacity-60"
             >
               <Plus className="h-4 w-4" />
-              <span>Terbitkan Banner Sponsor</span>
+              <span>{isSubmitting ? 'Mengunggah...' : 'Terbitkan Banner Sponsor'}</span>
             </button>
           </div>
         </form>

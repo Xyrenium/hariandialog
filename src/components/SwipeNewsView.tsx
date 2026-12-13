@@ -15,6 +15,7 @@ import {
   Megaphone,
 } from 'lucide-react';
 import { AdSettings, Article, SponsorBanner } from '../types/news';
+import { sanitizeHttpUrl } from '../services/cmsService';
 import { BrandLogo } from './BrandLogo';
 
 interface SwipeNewsViewProps {
@@ -433,8 +434,9 @@ export const SwipeNewsView: React.FC<SwipeNewsViewProps> = ({
                       Penawaran resmi mitra Harian Dialog. Berlaku hingga {currentSlide.sponsor.endDate}.
                     </p>
                     <a
-                      href={currentSlide.sponsor.targetUrl}
-                      onClick={(e) => e.preventDefault()}
+                      href={sanitizeHttpUrl(currentSlide.sponsor.targetUrl)}
+                      target="_blank"
+                      rel="noopener noreferrer"
                       className="mt-4 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#111827] text-xs font-bold text-white hover:bg-[#C81E1E] transition-colors"
                     >
                       <span>Kunjungi Situs Sponsor</span>

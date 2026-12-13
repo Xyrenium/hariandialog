@@ -14,6 +14,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { AdSettings, Article, AuthUser, NewsCategory } from '../types/news';
+import { cmsService, sanitizeHttpUrl } from '../services/cmsService';
 import { NewsVisual } from './NewsVisual';
 import { BrandLogo } from './BrandLogo';
 
@@ -45,15 +46,29 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
   onNotify,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [resolvedArticle, setResolvedArticle] = useState<Article>(article);
+
+  useEffect(() => {
+    setResolvedArticle(article);
+    let cancelled = false;
+    cmsService.fetchArticleBySlug(article.slug).then((fresh) => {
+      if (!cancelled && fresh) {
+        setResolvedArticle(fresh);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [article]);
 
   // SEO-Ready dynamic page title & meta description
   useEffect(() => {
     const prevTitle = document.title;
-    document.title = `${article.title} — Harian Dialog`;
+    document.title = `${resolvedArticle.title} — Harian Dialog`;
     const metaDesc = document.querySelector('meta[name="description"]');
     const prevDesc = metaDesc?.getAttribute('content') || '';
     if (metaDesc) {
-      metaDesc.setAttribute('content', article.excerpt);
+      metaDesc.setAttribute('content', resolvedArticle.excerpt);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
@@ -63,16 +78,16 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
         metaDesc.setAttribute('content', prevDesc);
       }
     };
-  }, [article]);
+  }, [resolvedArticle]);
 
-  const articleUrl = `${window.location.origin}/?artikel=${encodeURIComponent(article.slug)}`;
+  const articleUrl = `${window.location.origin}/?artikel=${encodeURIComponent(resolvedArticle.slug)}`;
 
   const relatedArticles = useMemo(() => {
-    const others = allArticles.filter((a) => a.id !== article.id && a.status === 'published');
-    const sameCat = others.filter((a) => a.category === article.category);
-    const rest = others.filter((a) => a.category !== article.category);
+    const others = allArticles.filter((a) => a.id !== resolvedArticle.id && a.status === 'published');
+    const sameCat = others.filter((a) => a.category === resolvedArticle.category);
+    const rest = others.filter((a) => a.category !== resolvedArticle.category);
     return [...sameCat, ...rest].slice(0, 4);
-  }, [allArticles, article]);
+  }, [allArticles, resolvedArticle]);
 
   const popularArticles = useMemo(
     () =>
@@ -99,19 +114,19 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
   };
 
   const shareWhatsApp = () => {
-    const url = `https://wa.me/?text=${encodeURIComponent(`${article.title} — Baca selengkapnya: ${articleUrl}`)}`;
+    const url = `https://wa.me/?text=${encodeURIComponent(`${resolvedArticle.title} — Baca selengkapnya: ${articleUrl}`)}`;
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const shareX = () => {
-    const url = `https://twitter.com/intent/tweet?text=${encodeURIComponent(article.title)}&url=${encodeURIComponent(articleUrl)}`;
+    const url = `https://twitter.com/intent/tweet?text=${encodeURIComponent(resolvedArticle.title)}&url=${encodeURIComponent(articleUrl)}`;
     window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   // Split content to inject In-Article AdSense slot safely in the middle
-  const midIndex = Math.max(1, Math.floor(article.content.length / 2));
-  const firstHalf = article.content.slice(0, midIndex);
-  const secondHalf = article.content.slice(midIndex);
+  const midIndex = Math.max(1, Math.floor(resolvedArticle.content.length / 2));
+  const firstHalf = resolvedArticle.content.slice(0, midIndex);
+  const secondHalf = resolvedArticle.content.slice(midIndex);
 
   return (
     <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#0B0F19] text-[#111827] dark:text-neutral-100 transition-colors">
@@ -137,7 +152,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
 
           <div className="flex items-center gap-2 shrink-0">
             <button
-              onClick={() => onOpenSwipe(article.id)}
+              onClick={() => onOpenSwipe(resolvedArticle.id)}
               className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#C81E1E] to-[#F97316] px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:brightness-110 transition-all whitespace-nowrap cursor-pointer"
             >
               <Zap className="h-3.5 w-3.5 fill-current" />
@@ -171,14 +186,14 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
           </button>
           <ChevronRight className="h-3.5 w-3.5 shrink-0" />
           <button
-            onClick={() => onBackHome(article.category)}
+            onClick={() => onBackHome(resolvedArticle.category)}
             className="font-semibold text-[#C81E1E] dark:text-orange-400 hover:underline cursor-pointer"
           >
-            {article.category}
+            {resolvedArticle.category}
           </button>
           <ChevronRight className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate max-w-xs sm:max-w-md text-neutral-700 dark:text-neutral-300">
-            {article.title}
+            {resolvedArticle.title}
           </span>
         </nav>
 
@@ -188,27 +203,27 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
             <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] p-5 sm:p-8">
               <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
                 <span className="font-bold uppercase tracking-wider text-[#C81E1E] dark:text-orange-400">
-                  {article.category}
+                  {resolvedArticle.category}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span>{article.publishedAt}</span>
+                <span>{resolvedArticle.publishedAt}</span>
                 <span aria-hidden="true">·</span>
-                <span>{article.readTime}</span>
+                <span>{resolvedArticle.readTime}</span>
               </div>
 
               <h1 className="mt-3 font-editorial text-2xl sm:text-4xl font-bold leading-tight text-neutral-900 dark:text-white [text-wrap:balance]">
-                {article.title}
+                {resolvedArticle.title}
               </h1>
 
               <p className="mt-3 text-base leading-relaxed text-neutral-600 dark:text-neutral-300">
-                {article.excerpt}
+                {resolvedArticle.excerpt}
               </p>
 
               {/* Author & Quick Action Bar */}
               <div className="mt-5 flex flex-wrap items-center justify-between gap-4 border-y border-neutral-200 dark:border-neutral-800 py-3.5">
                 <div className="text-xs text-neutral-600 dark:text-neutral-300">
-                  <p className="font-bold text-neutral-900 dark:text-white">{article.author}</p>
-                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400">{article.authorRole}</p>
+                  <p className="font-bold text-neutral-900 dark:text-white">{resolvedArticle.author}</p>
+                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400">{resolvedArticle.authorRole}</p>
                 </div>
 
                 {/* Share Buttons: WhatsApp, X, Copy Link + Swipe CTA */}
@@ -241,9 +256,9 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
 
               {/* Main Photo + Caption */}
               <figure className="mt-6">
-                <NewsVisual article={article} aspectClass="aspect-[16/9]" className="rounded-xl" />
+                <NewsVisual article={resolvedArticle} aspectClass="aspect-[16/9]" className="rounded-xl" />
                 <figcaption className="mt-2.5 text-xs italic text-neutral-500 dark:text-neutral-400">
-                  {article.imageCaption}
+                  {resolvedArticle.imageCaption}
                 </figcaption>
               </figure>
 
@@ -254,7 +269,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
                     Poin Ringkas Redaksi
                   </p>
                   <button
-                    onClick={() => onOpenSwipe(article.id)}
+                    onClick={() => onOpenSwipe(resolvedArticle.id)}
                     className="inline-flex items-center gap-1 text-xs font-bold text-[#F97316] hover:underline cursor-pointer"
                   >
                     <Zap className="h-3.5 w-3.5" />
@@ -262,7 +277,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
                   </button>
                 </div>
                 <ul className="space-y-1.5 text-sm text-neutral-700 dark:text-neutral-300">
-                  {article.swipePoints.map((pt, idx) => (
+                  {resolvedArticle.swipePoints.map((pt, idx) => (
                     <li key={idx} className="flex items-start gap-2">
                       <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#F97316]" />
                       <span>{pt}</span>
@@ -324,14 +339,14 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
               <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-neutral-200 dark:border-neutral-800 pt-5">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="font-bold text-neutral-700 dark:text-neutral-300">Topik:</span>
-                  {article.tags.map((t) => (
+                  {resolvedArticle.tags.map((t) => (
                     <span key={t} className="font-semibold text-[#C81E1E] dark:text-orange-400">
                       {t}
                     </span>
                   ))}
                 </div>
                 <button
-                  onClick={() => onOpenSwipe(article.id)}
+                  onClick={() => onOpenSwipe(resolvedArticle.id)}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#111827] dark:bg-[#C81E1E] px-4 py-2 text-xs font-bold text-white hover:opacity-90 transition-opacity cursor-pointer"
                 >
                   <Zap className="h-3.5 w-3.5 text-orange-400" />
@@ -347,10 +362,10 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
                   Berita Terkait
                 </h2>
                 <button
-                  onClick={() => onBackHome(article.category)}
+                  onClick={() => onBackHome(resolvedArticle.category)}
                   className="inline-flex items-center gap-1 text-xs font-semibold text-[#C81E1E] dark:text-orange-400 hover:underline cursor-pointer"
                 >
-                  <span>Lihat Kanal {article.category}</span>
+                  <span>Lihat Kanal {resolvedArticle.category}</span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               </div>
@@ -446,8 +461,9 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
                   <span>Native Banner</span>
                 </div>
                 <a
-                  href={sidebarSponsor.targetUrl}
-                  onClick={(e) => e.preventDefault()}
+                  href={sanitizeHttpUrl(sidebarSponsor.targetUrl)}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="block rounded-lg bg-gradient-to-br from-[#111827] via-[#1F2937] to-[#9A3412] p-5 text-white"
                 >
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-orange-300">

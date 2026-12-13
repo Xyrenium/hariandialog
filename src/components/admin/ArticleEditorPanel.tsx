@@ -24,8 +24,9 @@ interface ArticleEditorPanelProps {
   onCancelEdit: () => void;
   onSaveArticle: (
     payload: Omit<Article, 'id' | 'slug' | 'updatedAt' | 'views' | 'swipeOrder'>,
-    editingId?: string
-  ) => void;
+    editingId?: string,
+    thumbnailFile?: File | null
+  ) => Promise<void> | void;
 }
 
 const PRESET_THUMBNAILS = [
@@ -51,12 +52,14 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
   const [author, setAuthor] = useState(defaultAuthor);
   const [tagsInput, setTagsInput] = useState('#Ekonomi, #UMKM, #Digitalisasi');
   const [thumbnailUrl, setThumbnailUrl] = useState<string>(NEWS_IMAGES.ekonomiQris);
+  const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
   const [imageCaption, setImageCaption] = useState(
     'Ilustrasi liputan lapangan tim redaksi Harian Dialog.'
   );
   const [body, setBody] = useState('');
   const [swipeSummary, setSwipeSummary] = useState('');
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -66,6 +69,7 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
       setAuthor(editingArticle.author);
       setTagsInput(editingArticle.tags.join(', '));
       setThumbnailUrl(editingArticle.imageUrl || NEWS_IMAGES.jakartaMrt);
+      setThumbnailFile(null);
       setImageCaption(editingArticle.imageCaption);
       setBody(editingArticle.content.join('\n\n'));
       setSwipeSummary(editingArticle.swipeSummary);
@@ -77,6 +81,7 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
       setAuthor(defaultAuthor);
       setTagsInput('#Ekonomi, #Nasional');
       setThumbnailUrl(NEWS_IMAGES.ekonomiQris);
+      setThumbnailFile(null);
       setImageCaption('Dokumentasi liputan redaksi Harian Dialog.');
       setBody('');
       setSwipeSummary('');
@@ -105,6 +110,7 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
       return;
     }
 
+    setThumbnailFile(file);
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -149,8 +155,8 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
     return Object.keys(errors).length === 0;
   };
 
-  const submitWithStatus = (targetStatus: ArticleStatus) => {
-    if (!validate()) return;
+  const submitWithStatus = async (targetStatus: ArticleStatus) => {
+    if (!validate() || isSubmitting) return;
 
     const tags = tagsInput
       .split(',')
@@ -166,52 +172,58 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
     const wordsCount = body.trim().split(/\s+/).length;
     const readMinutes = Math.max(2, Math.ceil(wordsCount / 180));
 
-    onSaveArticle(
-      {
-        title: title.trim(),
-        category,
-        status: targetStatus,
-        author: author.trim() || defaultAuthor,
-        authorRole:
-          userRole === 'wartawan'
-            ? 'Wartawan Harian Dialog'
-            : userRole === 'redaktur'
-            ? 'Redaktur Pelaksana'
-            : 'Pemimpin Redaksi',
-        publishedAt:
-          targetStatus === 'published'
-            ? '13 Des 2026, Baru Tayang'
-            : targetStatus === 'draft'
-            ? 'Draft'
-            : 'Menunggu Review',
-        readTime: `${readMinutes} mnt baca`,
-        imageUrl: thumbnailUrl,
-        imageCaption: imageCaption.trim() || `Dokumentasi ${category} — Harian Dialog.`,
-        visualTheme: 'crimson',
-        excerpt: swipeSummary.trim().slice(0, 200),
-        swipePoints: [
-          swipeSummary.trim().slice(0, 115),
-          paragraphs[0]?.slice(0, 115) || 'Fakta utama terverifikasi oleh redaksi Harian Dialog.',
-          'Baca liputan selengkapnya di portal hariandialog.co.id.',
-        ],
-        swipeSummary: swipeSummary.trim().slice(0, 280),
-        swipeActive: true,
-        content: paragraphs,
-        tags: tags.length > 0 ? tags : ['#BeritaTerkini'],
-        editorNote:
-          targetStatus === 'draft'
-            ? 'Disimpan sebagai draft oleh penulis.'
-            : 'Diajukan dari Editor Artikel untuk ditinjau redaktur.',
-        checklist: {
-          fiveWOneH: paragraphs.length >= 1,
-          photoCleared: Boolean(thumbnailUrl),
-          swipeLengthOk: swipeSummary.length > 0 && swipeSummary.length <= 280,
-          seoTagsReady: tags.length > 0,
+    setIsSubmitting(true);
+    try {
+      await onSaveArticle(
+        {
+          title: title.trim(),
+          category,
+          status: targetStatus,
+          author: author.trim() || defaultAuthor,
+          authorRole:
+            userRole === 'wartawan'
+              ? 'Wartawan Harian Dialog'
+              : userRole === 'redaktur'
+              ? 'Redaktur Pelaksana'
+              : 'Pemimpin Redaksi',
+          publishedAt:
+            targetStatus === 'published'
+              ? 'Baru Tayang'
+              : targetStatus === 'draft'
+              ? 'Draft'
+              : 'Menunggu Review',
+          readTime: `${readMinutes} mnt baca`,
+          imageUrl: thumbnailUrl,
+          imageCaption: imageCaption.trim() || `Dokumentasi ${category} — Harian Dialog.`,
+          visualTheme: 'crimson',
+          excerpt: swipeSummary.trim().slice(0, 200),
+          swipePoints: [
+            swipeSummary.trim().slice(0, 115),
+            paragraphs[0]?.slice(0, 115) || 'Fakta utama terverifikasi oleh redaksi Harian Dialog.',
+            'Baca liputan selengkapnya di portal hariandialog.co.id.',
+          ],
+          swipeSummary: swipeSummary.trim().slice(0, 280),
+          swipeActive: true,
+          content: paragraphs,
+          tags: tags.length > 0 ? tags : ['#BeritaTerkini'],
+          editorNote:
+            targetStatus === 'draft'
+              ? 'Disimpan sebagai draft oleh penulis.'
+              : 'Diajukan dari Editor Artikel untuk ditinjau redaktur.',
+          checklist: {
+            fiveWOneH: paragraphs.length >= 1,
+            photoCleared: Boolean(thumbnailUrl),
+            swipeLengthOk: swipeSummary.length > 0 && swipeSummary.length <= 280,
+            seoTagsReady: tags.length > 0,
+          },
+          isBreaking: targetStatus === 'published',
         },
-        isBreaking: targetStatus === 'published',
-      },
-      editingArticle?.id
-    );
+        editingArticle?.id,
+        thumbnailFile
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const charCount = swipeSummary.length;
@@ -327,6 +339,7 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
                 onChange={(e) => {
                   if (e.target.value) {
                     setThumbnailUrl(e.target.value);
+                    setThumbnailFile(null);
                     setUploadError(null);
                   }
                 }}
@@ -539,30 +552,37 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button
                 type="button"
+                disabled={isSubmitting}
                 onClick={() => submitWithStatus('draft')}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2.5 text-xs font-bold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2.5 text-xs font-bold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors cursor-pointer disabled:opacity-60"
               >
                 <Save className="h-3.5 w-3.5" />
-                <span>Simpan Draft</span>
+                <span>{isSubmitting ? 'Menyimpan...' : 'Simpan Draft'}</span>
               </button>
               <button
                 type="button"
+                disabled={isSubmitting}
                 onClick={() => submitWithStatus('pending_review')}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#C81E1E] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#991B1B] transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#C81E1E] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#991B1B] transition-colors cursor-pointer disabled:opacity-60"
               >
                 <Send className="h-3.5 w-3.5" />
-                <span>Kirim ke Review</span>
+                <span>{isSubmitting ? 'Mengunggah...' : 'Kirim ke Review'}</span>
               </button>
             </div>
 
             {canDirectPublish && (
               <button
                 type="button"
+                disabled={isSubmitting}
                 onClick={() => submitWithStatus('published')}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 transition-colors cursor-pointer"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 transition-colors cursor-pointer disabled:opacity-60"
               >
                 <Check className="h-4 w-4" />
-                <span>Publikasikan Langsung ke Portal</span>
+                <span>
+                  {isSubmitting
+                    ? 'Memproses Publikasi...'
+                    : 'Publikasikan Langsung ke Portal'}
+                </span>
               </button>
             )}
           </div>
