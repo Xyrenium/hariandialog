@@ -54,9 +54,16 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     .slice(0, 4000);
 
   try {
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
     const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash-lite',
       contents: `Anda adalah editor media sosial senior portal berita nasional Harian Dialog (hariandialog.co.id).
 Buat konten Instagram Carousel dalam Bahasa Indonesia yang tajam, jurnalistik, dan menarik pembaca muda berdasarkan berita berikut:
 

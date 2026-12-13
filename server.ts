@@ -90,7 +90,7 @@ async function startServer() {
       });
 
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: 'gemini-3.5-flash-lite',
         contents: `Anda adalah editor media sosial senior portal berita nasional Harian Dialog (hariandialog.co.id).
 Buat konten Instagram Carousel dalam Bahasa Indonesia yang tajam, jurnalistik, dan menarik pembaca muda berdasarkan berita berikut:
 

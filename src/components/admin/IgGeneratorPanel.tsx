@@ -20,8 +20,13 @@ interface IgGeneratorPanelProps {
   onNotify: (msg: string) => void;
 }
 
-type AspectMode = '4:5' | '1:1';
-type IgTheme = 'crimson' | 'charcoal' | 'orange';
+function formatConvertDate(date: Date = new Date()): string {
+  return new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(date);
+}
 
 function loadImageSafe(src: string): Promise<HTMLImageElement | null> {
   if (!src) return Promise.resolve(null);
@@ -49,8 +54,6 @@ export const IgGeneratorPanel: React.FC<IgGeneratorPanelProps> = ({
   );
   const [customTitle, setCustomTitle] = useState('');
   const [customText, setCustomText] = useState('');
-  const [aspectMode, setAspectMode] = useState<AspectMode>('4:5');
-  const [theme, setTheme] = useState<IgTheme>('crimson');
   const [activeSlide, setActiveSlide] = useState<number>(0);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
@@ -163,7 +166,7 @@ export const IgGeneratorPanel: React.FC<IgGeneratorPanelProps> = ({
     const canvas = canvasRef.current || document.createElement('canvas');
     canvasRef.current = canvas;
     const width = 1080;
-    const height = aspectMode === '4:5' ? 1350 : 1080;
+    const height = 1350;
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
@@ -173,20 +176,15 @@ export const IgGeneratorPanel: React.FC<IgGeneratorPanelProps> = ({
       return;
     }
 
-    const bgColors: Record<IgTheme, [string, string]> = {
-      crimson: ['#7F1D1D', '#111827'],
-      charcoal: ['#111827', '#1E293B'],
-      orange: ['#C2410C', '#111827'],
-    };
-
     const [photoImg, logoImg] = await Promise.all([
       loadImageSafe(baseInput.imageUrl),
       loadImageSafe(CUSTOM_LOGO_PATH),
     ]);
 
-    const grad = ctx.createLinearGradient(0, 0, 0, height);
-    grad.addColorStop(0, bgColors[theme][0]);
-    grad.addColorStop(1, bgColors[theme][1]);
+    const grad = ctx.createLinearGradient(0, 0, width, height);
+    grad.addColorStop(0, '#991B1B');
+    grad.addColorStop(0.52, '#C81E1E');
+    grad.addColorStop(1, '#F97316');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
 
@@ -195,33 +193,60 @@ export const IgGeneratorPanel: React.FC<IgGeneratorPanelProps> = ({
       const w = photoImg.width * scale;
       const h = photoImg.height * scale;
       ctx.drawImage(photoImg, (width - w) / 2, (height - h) / 2, w, h);
-      const scrim = ctx.createLinearGradient(0, height * 0.2, 0, height);
-      scrim.addColorStop(0, 'rgba(0,0,0,0.2)');
-      scrim.addColorStop(1, 'rgba(10,10,15,0.95)');
+      const scrim = ctx.createLinearGradient(0, height * 0.15, 0, height);
+      scrim.addColorStop(0, 'rgba(153, 27, 27, 0.25)');
+      scrim.addColorStop(0.55, 'rgba(17, 24, 39, 0.65)');
+      scrim.addColorStop(1, 'rgba(10, 10, 15, 0.94)');
       ctx.fillStyle = scrim;
+      ctx.fillRect(0, 0, width, height);
+    } else {
+      const subtleScrim = ctx.createLinearGradient(0, height * 0.35, 0, height);
+      subtleScrim.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      subtleScrim.addColorStop(1, 'rgba(17, 24, 39, 0.45)');
+      ctx.fillStyle = subtleScrim;
       ctx.fillRect(0, 0, width, height);
     }
 
-    ctx.fillStyle = '#FFFFFF';
-    ctx.beginPath();
-    ctx.roundRect(72, 68, 250, 96, 14);
-    ctx.fill();
-
     if (logoImg) {
-      ctx.drawImage(logoImg, 88, 78, 218, 76);
+      const natW = logoImg.naturalWidth || logoImg.width || 1;
+      const natH = logoImg.naturalHeight || logoImg.height || 1;
+      const maxLogoW = 240;
+      const maxLogoH = 68;
+      const logoScale = Math.min(maxLogoW / natW, maxLogoH / natH);
+      const drawW = Math.round(natW * logoScale);
+      const drawH = Math.round(natH * logoScale);
+      const padX = 20;
+      const padY = 14;
+      const badgeW = drawW + padX * 2;
+      const badgeH = drawH + padY * 2;
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.roundRect(72, 68, badgeW, badgeH, 14);
+      ctx.fill();
+
+      ctx.drawImage(logoImg, 72 + padX, 68 + padY, drawW, drawH);
     } else {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.roundRect(72, 68, 220, 84, 14);
+      ctx.fill();
       ctx.fillStyle = '#C81E1E';
       ctx.font = 'bold 36px Georgia, serif';
-      ctx.fillText('dialog', 102, 126);
+      ctx.fillText('dialog', 102, 122);
     }
 
+    const categoryLabel = baseInput.category.toUpperCase().slice(0, 22);
+    ctx.font = 'bold 20px sans-serif';
+    const catTextWidth = ctx.measureText(categoryLabel).width;
+    const catPillW = Math.max(140, Math.round(catTextWidth + 44));
+    const catPillX = width - 72 - catPillW;
     ctx.fillStyle = '#F97316';
     ctx.beginPath();
-    ctx.roundRect(width - 330, 84, 258, 48, 8);
+    ctx.roundRect(catPillX, 82, catPillW, 48, 8);
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 20px sans-serif';
-    ctx.fillText(baseInput.category.slice(0, 18), width - 310, 115);
+    ctx.fillText(categoryLabel, catPillX + 22, 113);
 
     if (activeSlide === 0) {
       ctx.fillStyle = '#FFFFFF';
@@ -245,18 +270,18 @@ export const IgGeneratorPanel: React.FC<IgGeneratorPanelProps> = ({
         ctx.fillText(l, 72, startY + i * 66);
       });
     } else if (activeSlide === 1) {
-      ctx.fillStyle = '#FDBA74';
+      ctx.fillStyle = '#FED7AA';
       ctx.font = 'bold 30px sans-serif';
       ctx.fillText('POIN UTAMA', 72, 240);
 
       let yCursor = 310;
       displayPoints.slice(0, 3).forEach((pt, idx) => {
-        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        ctx.fillStyle = 'rgba(17, 24, 39, 0.34)';
         ctx.beginPath();
         ctx.roundRect(72, yCursor, width - 144, 220, 18);
         ctx.fill();
 
-        ctx.fillStyle = '#F97316';
+        ctx.fillStyle = '#FDBA74';
         ctx.font = 'bold 28px monospace';
         ctx.fillText(`0${idx + 1}`, 104, yCursor + 54);
 
@@ -279,7 +304,7 @@ export const IgGeneratorPanel: React.FC<IgGeneratorPanelProps> = ({
         yCursor += 250;
       });
     } else {
-      ctx.fillStyle = '#FDBA74';
+      ctx.fillStyle = '#FED7AA';
       ctx.font = 'bold 30px sans-serif';
       ctx.fillText('BACA ARTIKEL LENGKAP', 72, height / 2 - 90);
       ctx.fillStyle = '#FFFFFF';
@@ -288,33 +313,26 @@ export const IgGeneratorPanel: React.FC<IgGeneratorPanelProps> = ({
       ctx.fillText('di hariandialog.co.id', 72, height / 2 + 60);
     }
 
-    ctx.fillStyle = '#F97316';
+    const convertDateLabel = formatConvertDate(new Date());
+    ctx.fillStyle = '#FDBA74';
     ctx.fillRect(72, height - 116, 180, 6);
-    ctx.fillStyle = '#E5E7EB';
+    ctx.fillStyle = '#F3F4F6';
     ctx.font = '600 24px sans-serif';
     ctx.fillText(
-      `hariandialog.co.id · Slide ${activeSlide + 1}/3 (${width}×${height}px)`,
+      `hariandialog.co.id · Slide ${activeSlide + 1}/3 · ${convertDateLabel}`,
       72,
       height - 64
     );
 
     const link = document.createElement('a');
-    link.download = `harian-dialog-ig-${aspectMode.replace(':', 'x')}-slide-${
-      activeSlide + 1
-    }.png`;
+    link.download = `harian-dialog-ig-4x5-slide-${activeSlide + 1}.png`;
     link.href = canvas.toDataURL('image/png');
     link.click();
     setIsDownloading(false);
-    onNotify(
-      `Gambar IG Post (${width}×${height}px) Slide ${activeSlide + 1} berhasil diunduh.`
-    );
+    onNotify(`Gambar IG Post Slide ${activeSlide + 1} berhasil diunduh.`);
   };
 
-  const themeBg = {
-    crimson: 'from-[#991B1B] via-[#1E293B] to-[#0B0F19]',
-    charcoal: 'from-[#111827] via-[#1F2937] to-[#090D16]',
-    orange: 'from-[#C2410C] via-[#1E293B] to-[#0B0F19]',
-  }[theme];
+  const previewDateLabel = formatConvertDate();
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
@@ -453,58 +471,6 @@ export const IgGeneratorPanel: React.FC<IgGeneratorPanelProps> = ({
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-bold text-neutral-800 dark:text-neutral-200 mb-1.5">
-              Ukuran Ekspor IG
-            </label>
-            <div className="grid grid-cols-2 gap-1.5">
-              {(['4:5', '1:1'] as const).map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  onClick={() => setAspectMode(r)}
-                  className={`rounded-lg border py-2 font-mono-tabular text-xs font-bold cursor-pointer ${
-                    aspectMode === r
-                      ? 'border-[#C81E1E] bg-[#C81E1E]/10 text-[#C81E1E] dark:text-orange-400'
-                      : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400'
-                  }`}
-                >
-                  {r}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold text-neutral-800 dark:text-neutral-200 mb-1.5">
-              Tema Warna
-            </label>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(
-                [
-                  ['crimson', 'Merah'],
-                  ['charcoal', 'Gelap'],
-                  ['orange', 'Oranye'],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setTheme(key)}
-                  className={`rounded-lg border py-2 text-[11px] font-semibold cursor-pointer ${
-                    theme === key
-                      ? 'border-[#C81E1E] bg-[#C81E1E]/10 text-[#C81E1E] dark:text-orange-400'
-                      : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
         <button
           type="button"
           disabled={isGenerating}
@@ -555,10 +521,10 @@ export const IgGeneratorPanel: React.FC<IgGeneratorPanelProps> = ({
         <div className="w-full flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 dark:border-neutral-800 pb-3">
           <div>
             <p className="text-sm font-bold text-neutral-900 dark:text-white">
-              Preview Carousel Instagram ({aspectMode === '4:5' ? '1080×1350px' : '1080×1080px'})
+              Preview Carousel Instagram
             </p>
             <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              Slide {activeSlide + 1} dari 3 · Siap unduh format PNG resolusi tinggi
+              Format 4:5 · Slide {activeSlide + 1} dari 3 · Siap unduh PNG
             </p>
           </div>
           <button
@@ -568,7 +534,7 @@ export const IgGeneratorPanel: React.FC<IgGeneratorPanelProps> = ({
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#111827] dark:bg-[#C81E1E] px-3.5 py-2 text-xs font-bold text-white hover:opacity-90 transition-opacity disabled:opacity-60 cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" />
-            <span>{isDownloading ? 'Menyiapkan PNG...' : `Download Gambar (${aspectMode})`}</span>
+            <span>{isDownloading ? 'Menyiapkan PNG...' : 'Download Gambar PNG'}</span>
           </button>
         </div>
 
@@ -588,11 +554,7 @@ export const IgGeneratorPanel: React.FC<IgGeneratorPanelProps> = ({
             </span>
           </div>
 
-          <div
-            className={`relative w-full overflow-hidden bg-gradient-to-br ${themeBg} text-white ${
-              aspectMode === '4:5' ? 'aspect-[4/5]' : 'aspect-square'
-            }`}
-          >
+          <div className="relative w-full aspect-[4/5] overflow-hidden bg-gradient-to-br from-[#991B1B] via-[#C81E1E] to-[#F97316] text-white">
             {activeSlide === 0 && (
               <>
                 {baseInput.imageUrl && (
@@ -602,7 +564,13 @@ export const IgGeneratorPanel: React.FC<IgGeneratorPanelProps> = ({
                     className="absolute inset-0 h-full w-full object-cover"
                   />
                 )}
-                <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/50 to-black/30" />
+                <div
+                  className={`absolute inset-0 ${
+                    baseInput.imageUrl
+                      ? 'bg-gradient-to-t from-black/95 via-black/50 to-[#991B1B]/30'
+                      : 'bg-gradient-to-t from-black/45 via-transparent to-transparent'
+                  }`}
+                />
                 <div className="relative z-10 flex h-full flex-col justify-between p-5">
                   <div className="flex items-center justify-between gap-2">
                     <BrandLogo size="sm" onDark />
@@ -616,8 +584,8 @@ export const IgGeneratorPanel: React.FC<IgGeneratorPanelProps> = ({
                     <h3 className="font-editorial text-xl sm:text-2xl font-bold leading-tight text-white [text-wrap:balance]">
                       {displayHeadline || 'Pilih artikel atau isi judul berita di panel kiri'}
                     </h3>
-                    <p className="mt-3 text-[11px] font-semibold tracking-wide text-orange-300">
-                      Geser untuk ringkasan fakta →
+                    <p className="mt-3 text-[11px] font-semibold tracking-wide text-orange-200">
+                      hariandialog.co.id · {previewDateLabel}
                     </p>
                   </div>
                 </div>
@@ -625,10 +593,10 @@ export const IgGeneratorPanel: React.FC<IgGeneratorPanelProps> = ({
             )}
 
             {activeSlide === 1 && (
-              <div className="relative z-10 flex h-full flex-col justify-between p-6">
-                <div className="flex items-center justify-between border-b border-white/15 pb-3">
+              <div className="relative z-10 flex h-full flex-col justify-between bg-gradient-to-b from-transparent to-black/35 p-6">
+                <div className="flex items-center justify-between border-b border-white/20 pb-3">
                   <BrandLogo size="xs" onDark />
-                  <span className="text-[10px] font-bold uppercase tracking-widest text-orange-300">
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-orange-200">
                     Poin Penting
                   </span>
                 </div>
@@ -638,7 +606,7 @@ export const IgGeneratorPanel: React.FC<IgGeneratorPanelProps> = ({
                     displayPoints.slice(0, 3).map((pt, i) => (
                       <div
                         key={i}
-                        className="rounded-xl border border-white/15 bg-white/10 p-3.5 backdrop-blur-xs"
+                        className="rounded-xl border border-white/15 bg-black/25 p-3.5 backdrop-blur-xs"
                       >
                         <span className="font-mono-tabular text-[11px] font-bold text-orange-300">
                           0{i + 1}
@@ -649,20 +617,22 @@ export const IgGeneratorPanel: React.FC<IgGeneratorPanelProps> = ({
                       </div>
                     ))
                   ) : (
-                    <p className="text-center text-xs text-white/70">
+                    <p className="text-center text-xs text-white/80">
                       Belum ada poin ringkasan berita.
                     </p>
                   )}
                 </div>
 
-                <p className="text-[11px] text-neutral-300">hariandialog.co.id</p>
+                <p className="text-[11px] text-white/85">
+                  hariandialog.co.id · {previewDateLabel}
+                </p>
               </div>
             )}
 
             {activeSlide === 2 && (
-              <div className="relative z-10 flex h-full flex-col items-center justify-center p-7 text-center">
+              <div className="relative z-10 flex h-full flex-col items-center justify-center bg-gradient-to-b from-transparent to-black/35 p-7 text-center">
                 <BrandLogo size="md" onDark className="shadow-lg" />
-                <p className="mt-4 text-xs font-bold uppercase tracking-widest text-orange-300">
+                <p className="mt-4 text-xs font-bold uppercase tracking-widest text-orange-200">
                   Baca Artikel Lengkap
                 </p>
                 <h3 className="mt-2 font-editorial text-xl font-bold leading-snug text-white [text-wrap:balance]">
@@ -671,6 +641,7 @@ export const IgGeneratorPanel: React.FC<IgGeneratorPanelProps> = ({
                 <div className="mt-5 rounded-lg bg-white px-4 py-2 text-xs font-bold text-[#111827]">
                   hariandialog.co.id
                 </div>
+                <p className="mt-4 text-[11px] text-white/80">{previewDateLabel}</p>
               </div>
             )}
 
