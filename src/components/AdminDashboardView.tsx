@@ -7,11 +7,11 @@ import {
   Newspaper,
   Clock,
   Smartphone,
-  Wallet,
+  Eye,
   ArrowUpRight,
   Zap,
   LogOut,
-  RotateCcw,
+  Trash2,
   Sun,
   Moon,
 } from 'lucide-react';
@@ -33,34 +33,35 @@ interface AdminDashboardViewProps {
   currentUser: AuthUser;
   articles: Article[];
   adSettings: AdSettings;
+  isLoadingData?: boolean;
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onLogout: () => void;
   onPreviewPortal: () => void;
-  onApproveAndPublish: (id: string, note: string) => void;
-  onReturnToReporter: (id: string, note: string) => void;
-  onResubmitForReview: (id: string) => void;
-  onSchedule: (id: string, scheduledAt: string, note: string) => void;
-  onToggleChecklist: (id: string, field: keyof Article['checklist']) => void;
+  onApproveAndPublish: (id: string, note: string) => Promise<void>;
+  onReturnToReporter: (id: string, note: string) => Promise<void>;
+  onResubmitForReview: (id: string) => Promise<void>;
+  onSchedule: (id: string, scheduledAt: string, note: string) => Promise<void>;
+  onToggleChecklist: (id: string, field: keyof Article['checklist']) => Promise<void>;
   onSaveArticle: (
     payload: Omit<Article, 'id' | 'slug' | 'updatedAt' | 'views' | 'swipeOrder'>,
     editingId?: string,
     thumbnailFile?: File | null
-  ) => Promise<void> | void;
-  onDeleteArticle: (id: string) => void;
-  onReorderSwipe: (id: string, direction: 'up' | 'down') => void;
+  ) => Promise<void>;
+  onDeleteArticle: (id: string) => Promise<void>;
+  onReorderSwipe: (id: string, direction: 'up' | 'down') => Promise<void>;
   onUpdateSwipe: (
     id: string,
     patch: { swipeSummary?: string; swipeActive?: boolean }
-  ) => void;
-  onSaveAdSettings: (next: AdSettings) => void;
+  ) => Promise<void>;
+  onSaveAdSettings: (next: AdSettings) => Promise<void>;
   onAddSponsor: (
     banner: Omit<SponsorBanner, 'id'>,
     bannerFile?: File | null
-  ) => Promise<void> | void;
-  onToggleSponsor: (id: string, active: boolean) => void;
-  onDeleteSponsor: (id: string) => void;
-  onResetDemoData: () => void;
+  ) => Promise<void>;
+  onToggleSponsor: (id: string, active: boolean) => Promise<void>;
+  onDeleteSponsor: (id: string) => Promise<void>;
+  onClearLocalData: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -74,6 +75,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   currentUser,
   articles,
   adSettings,
+  isLoadingData = false,
   darkMode,
   onToggleDarkMode,
   onLogout,
@@ -91,13 +93,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   onAddSponsor,
   onToggleSponsor,
   onDeleteSponsor,
-  onResetDemoData,
+  onClearLocalData,
   onNotify,
 }) => {
   const defaultMenu: AdminMenu =
     currentUser.role === 'wartawan' ? 'editor' : 'approval';
   const [activeMenu, setActiveMenu] = useState<AdminMenu>(defaultMenu);
   const [editingArticle, setEditingArticle] = useState<Article | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
 
   const publishedCount = articles.filter((a) => a.status === 'published').length;
   const pendingCount = articles.filter(
@@ -106,6 +109,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const activeSwipeCount = articles.filter(
     (a) => a.status === 'published' && a.swipeActive
   ).length;
+  const totalViews = articles.reduce((sum, a) => sum + (a.views || 0), 0);
+  const activeAdSlotsCount =
+    (adSettings.headerSlotActive ? 1 : 0) +
+    (adSettings.sidebarSlotActive ? 1 : 0) +
+    (adSettings.inArticleSlotActive ? 1 : 0) +
+    adSettings.sponsorBanners.filter((b) => b.active).length;
 
   const allMenuItems: {
     id: AdminMenu;
@@ -116,15 +125,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   }[] = [
     {
       id: 'approval',
-      label: 'Approval & Antrean Redaksi',
-      desc: 'Review & status naskah',
+      label: 'Tabel Artikel & Antrean Redaksi',
+      desc: 'Daftar artikel, review & status',
       icon: <ClipboardCheck className="h-4 w-4 shrink-0" />,
       roles: ['wartawan', 'redaktur', 'super_admin'],
     },
     {
       id: 'editor',
       label: 'Editor Artikel & Swipe Summary',
-      desc: 'Tulis berita & validasi',
+      desc: 'Tambah & unggah berita baru',
       icon: <PenSquare className="h-4 w-4 shrink-0" />,
       roles: ['wartawan', 'redaktur', 'super_admin'],
     },
@@ -137,7 +146,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     },
     {
       id: 'ig-generator',
-      label: 'AI Generator: Artikel ke IG Post',
+      label: 'Generator Artikel ke IG Post',
       desc: 'Gemini AI & export PNG 4:5',
       icon: <Instagram className="h-4 w-4 shrink-0" />,
       roles: ['redaktur', 'super_admin'],
@@ -165,13 +174,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     {
       label: 'Artikel Tayang (Published)',
       value: publishedCount.toLocaleString('id-ID'),
-      sub: 'Tersinkronisasi ke portal publik',
+      sub: `Total ${articles.length} naskah tersimpan`,
       icon: <Newspaper className="h-4 w-4 text-[#C81E1E]" />,
     },
     {
       label: 'Antrean Review / Revisi',
       value: String(pendingCount),
-      sub: 'Menunggu tindakan meja redaktur',
+      sub: `${articles.filter((a) => a.status === 'draft').length} draft tersimpan`,
       icon: <Clock className="h-4 w-4 text-[#F97316]" />,
     },
     {
@@ -181,10 +190,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       icon: <Smartphone className="h-4 w-4 text-emerald-600" />,
     },
     {
-      label: 'Estimasi Revenue AdSense',
-      value: 'Rp 18,4 Jt',
-      sub: `${adSettings.sponsorBanners.filter((b) => b.active).length} sponsor mandiri aktif`,
-      icon: <Wallet className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />,
+      label: 'Total Pembaca Artikel',
+      value: totalViews.toLocaleString('id-ID'),
+      sub: `${activeAdSlotsCount} slot/sponsor iklan aktif`,
+      icon: <Eye className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />,
     },
   ];
 
@@ -260,7 +269,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 py-2 text-xs font-semibold text-rose-700 dark:text-rose-400 hover:bg-rose-500/20 transition-colors cursor-pointer"
               >
                 <LogOut className="h-3.5 w-3.5" />
-                <span>Keluar / Ganti Peran</span>
+                <span>Keluar Ruang Redaksi</span>
               </button>
             </div>
           </div>
@@ -288,14 +297,37 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               >
                 {darkMode ? <Sun className="h-4 w-4 text-orange-400" /> : <Moon className="h-4 w-4" />}
               </button>
-              <button
-                onClick={onResetDemoData}
-                title="Kembalikan data awal"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-xs font-semibold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Reset Data</span>
-              </button>
+              {confirmClear ? (
+                <div className="flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClearLocalData();
+                      setConfirmClear(false);
+                    }}
+                    className="font-bold text-rose-700 dark:text-rose-300 hover:underline cursor-pointer"
+                  >
+                    Konfirmasi Kosongkan
+                  </button>
+                  <span className="text-neutral-400">|</span>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClear(false)}
+                    className="text-neutral-600 dark:text-neutral-300 cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                </div>
+              ) : (
+                <button
+                  onClick={() => setConfirmClear(true)}
+                  title="Kosongkan penyimpanan lokal browser"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-xs font-semibold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Kosongkan Lokal</span>
+                </button>
+              )}
               <button
                 onClick={() => {
                   setEditingArticle(null);
@@ -309,7 +341,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </div>
           </div>
 
-          {/* 4 KPI Stat Cards */}
+          {/* 4 Real Computed KPI Stat Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             {stats.map((st) => (
               <div
@@ -336,6 +368,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             <ApprovalQueuePanel
               articles={articles}
               userRole={currentUser.role}
+              isLoadingData={isLoadingData}
+              onCreateNew={() => {
+                setEditingArticle(null);
+                setActiveMenu('editor');
+              }}
               onApproveAndPublish={onApproveAndPublish}
               onReturnToReporter={onReturnToReporter}
               onResubmitForReview={onResubmitForReview}

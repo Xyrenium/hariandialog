@@ -1,10 +1,14 @@
-import { INITIAL_AD_SETTINGS, INITIAL_ARTICLES, NEWS_CATEGORIES } from '../data/mockNews';
+import {
+  DEFAULT_AD_SETTINGS,
+  NEWS_CATEGORIES,
+} from '../data/editorialConfig';
 import { isSupabaseConfigured, supabase, uploadNewsImage } from '../lib/supabase';
 import {
   AdSettings,
   Article,
   ArticleChecklist,
   ArticleStatus,
+  AuthUser,
   IgGeneratedContent,
   NewsCategory,
   SponsorBanner,
@@ -16,15 +20,16 @@ export const storageBackend = {
 };
 
 const STORAGE_KEYS = {
-  ARTICLES: 'harian_dialog_cms_articles_v2',
-  AD_SETTINGS: 'harian_dialog_cms_ads_v2',
+  ARTICLES: 'hd_cms_articles_prod_v1',
+  AD_SETTINGS: 'hd_cms_ads_prod_v1',
+  SESSION: 'hd_cms_session_prod_v1',
 };
 
 const DEFAULT_CHECKLIST: ArticleChecklist = {
-  fiveWOneH: true,
-  photoCleared: true,
-  swipeLengthOk: true,
-  seoTagsReady: true,
+  fiveWOneH: false,
+  photoCleared: false,
+  swipeLengthOk: false,
+  seoTagsReady: false,
 };
 
 const AD_SLOT_NAMES = {
@@ -49,7 +54,9 @@ function safeWriteStorage<T>(key: string, value: T): void {
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // Handle storage quota exceeded gracefully
+    throw new Error(
+      'Kapasitas penyimpanan browser (localStorage) penuh. Perkecil ukuran gambar atau hubungkan Supabase.'
+    );
   }
 }
 
@@ -64,16 +71,16 @@ export function slugifyTitle(title: string): string {
 
 export function sanitizeHttpUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
-  if (!trimmed) return 'https://hariandialog.co.id';
+  if (!trimmed) return '';
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
       return parsed.toString();
     }
   } catch {
-    // Invalid URL falls back safely
+    // Invalid URL rejected
   }
-  return 'https://hariandialog.co.id';
+  return '';
 }
 
 function formatPublishedLabel(rawValue: unknown, status: ArticleStatus): string {
@@ -95,7 +102,7 @@ function formatPublishedLabel(rawValue: unknown, status: ArticleStatus): string 
   if (status === 'published') return 'Baru Tayang';
   if (status === 'draft') return 'Draft';
   if (status === 'rejected') return 'Perlu Revisi';
-  return 'Menunggu Tayang';
+  return 'Menunggu Review';
 }
 
 function normalizeStringArray(value: unknown, fallback: string[] = []): string[] {
@@ -142,42 +149,34 @@ type SupabaseRow = Record<string, unknown>;
 
 function mapRowToArticle(row: SupabaseRow): Article {
   const status = normalizeStatus(row.status);
-  const contentArr = normalizeStringArray(row.content, [
-    typeof row.excerpt === 'string' ? row.excerpt : 'Laporan redaksi Harian Dialog.',
-  ]);
-  const swipePoints = normalizeStringArray(row.swipe_points ?? row.swipePoints, [
-    typeof row.swipe_summary === 'string'
-      ? row.swipe_summary
-      : contentArr[0] || 'Berita utama Harian Dialog.',
-  ]);
-  const tags = normalizeStringArray(row.tags, ['#BeritaTerkini']);
+  const contentArr = normalizeStringArray(row.content, []);
+  const swipePoints = normalizeStringArray(row.swipe_points ?? row.swipePoints, []);
+  const tags = normalizeStringArray(row.tags, []);
   const checklistRaw =
     (row.checklist as Partial<ArticleChecklist> | undefined) || {};
 
   return {
-    id: String(row.id ?? `art-${Date.now().toString(36)}`),
-    slug: String(row.slug ?? slugifyTitle(String(row.title ?? 'berita-terkini'))),
-    title: String(row.title ?? 'Tanpa Judul'),
+    id: String(row.id ?? ''),
+    slug: String(row.slug ?? slugifyTitle(String(row.title ?? ''))),
+    title: String(row.title ?? ''),
     category: normalizeCategory(row.category),
     status,
-    author: String(row.author ?? 'Tim Redaksi'),
-    authorRole: String(row.author_role ?? row.authorRole ?? 'Redaksi Harian Dialog'),
+    author: String(row.author ?? ''),
+    authorRole: String(row.author_role ?? row.authorRole ?? 'Redaksi'),
     publishedAt: formatPublishedLabel(row.published_at ?? row.publishedAt, status),
     updatedAt: String(row.updated_at ?? row.updatedAt ?? new Date().toISOString()),
     scheduledAt:
       typeof (row.scheduled_at ?? row.scheduledAt) === 'string'
         ? String(row.scheduled_at ?? row.scheduledAt)
         : undefined,
-    readTime: String(row.read_time ?? row.readTime ?? '3 mnt baca'),
+    readTime: String(row.read_time ?? row.readTime ?? '1 mnt baca'),
     views: Number(row.views ?? 0),
     imageUrl:
       typeof (row.image_url ?? row.imageUrl) === 'string' &&
       String(row.image_url ?? row.imageUrl).trim()
         ? String(row.image_url ?? row.imageUrl)
         : null,
-    imageCaption: String(
-      row.image_caption ?? row.imageCaption ?? 'Dokumentasi redaksi Harian Dialog.'
-    ),
+    imageCaption: String(row.image_caption ?? row.imageCaption ?? ''),
     visualTheme:
       row.visual_theme === 'charcoal' ||
       row.visual_theme === 'amber' ||
@@ -190,9 +189,7 @@ function mapRowToArticle(row: SupabaseRow): Article {
         (typeof row.swipe_summary === 'string' ? row.swipe_summary : contentArr[0] || '')
     ),
     swipePoints,
-    swipeSummary: String(
-      row.swipe_summary ?? row.swipeSummary ?? row.excerpt ?? contentArr[0] ?? ''
-    ),
+    swipeSummary: String(row.swipe_summary ?? row.swipeSummary ?? ''),
     swipeOrder: Number(row.swipe_order ?? row.swipeOrder ?? 99),
     swipeActive: Boolean(row.swipe_active ?? row.swipeActive ?? true),
     content: contentArr,
@@ -268,7 +265,7 @@ function mapAdsSlotRowsToSettings(
 ): AdSettings {
   const next: AdSettings = {
     ...fallback,
-    sponsorBanners: [...fallback.sponsorBanners],
+    sponsorBanners: [],
   };
 
   const syncedSponsors: SponsorBanner[] = [];
@@ -277,77 +274,74 @@ function mapAdsSlotRowsToSettings(
     const slotName = String(row.slot_name ?? row.slot_key ?? row.id ?? '');
     const adType = row.ad_type === 'sponsor' ? 'sponsor' : 'adsense';
     const isActive =
-      typeof row.is_active === 'boolean' ? row.is_active : true;
+      typeof row.is_active === 'boolean' ? row.is_active : false;
     const adsenseCode =
-      typeof row.adsense_code === 'string' && row.adsense_code.trim()
-        ? row.adsense_code
-        : undefined;
+      typeof row.adsense_code === 'string' ? row.adsense_code : '';
     const bannerImageUrl =
       typeof row.banner_image_url === 'string' ? row.banner_image_url : '';
     const targetUrl =
       typeof row.target_url === 'string' && row.target_url.trim()
         ? sanitizeHttpUrl(row.target_url)
-        : 'https://hariandialog.co.id';
+        : '';
 
     if (slotName === AD_SLOT_NAMES.HEADER) {
       next.headerSlotActive = isActive;
-      if (adsenseCode) next.headerScript = adsenseCode;
-      if (adType === 'sponsor' && (bannerImageUrl || row.target_url)) {
+      next.headerScript = adsenseCode;
+      if (adType === 'sponsor' && (bannerImageUrl || targetUrl)) {
         syncedSponsors.push({
           id: `sp-header-${String(row.id ?? '1')}`,
-          title: String(row.title ?? 'Sponsor Resmi Header Harian Dialog'),
-          clientName: String(row.client_name ?? 'Mitra Sponsor Header'),
+          title: String(row.title ?? 'Sponsor Header'),
+          clientName: String(row.client_name ?? 'Mitra Sponsor'),
           imageUrl: bannerImageUrl,
           targetUrl,
           position: 'header',
-          startDate: String(row.start_date ?? '2026-12-01'),
-          endDate: String(row.end_date ?? '2026-12-31'),
+          startDate: String(row.start_date ?? ''),
+          endDate: String(row.end_date ?? ''),
           active: isActive,
         });
       }
     } else if (slotName === AD_SLOT_NAMES.SIDEBAR) {
       next.sidebarSlotActive = isActive;
-      if (adsenseCode) next.sidebarScript = adsenseCode;
-      if (adType === 'sponsor' && (bannerImageUrl || row.target_url)) {
+      next.sidebarScript = adsenseCode;
+      if (adType === 'sponsor' && (bannerImageUrl || targetUrl)) {
         syncedSponsors.push({
           id: `sp-sidebar-${String(row.id ?? '2')}`,
-          title: String(row.title ?? 'Sponsor Resmi Sidebar Harian Dialog'),
-          clientName: String(row.client_name ?? 'Mitra Sponsor Sidebar'),
+          title: String(row.title ?? 'Sponsor Sidebar'),
+          clientName: String(row.client_name ?? 'Mitra Sponsor'),
           imageUrl: bannerImageUrl,
           targetUrl,
           position: 'sidebar',
-          startDate: String(row.start_date ?? '2026-12-01'),
-          endDate: String(row.end_date ?? '2026-12-31'),
+          startDate: String(row.start_date ?? ''),
+          endDate: String(row.end_date ?? ''),
           active: isActive,
         });
       }
     } else if (slotName === AD_SLOT_NAMES.IN_ARTICLE) {
       next.inArticleSlotActive = isActive;
-      if (adsenseCode) next.inArticleScript = adsenseCode;
+      next.inArticleScript = adsenseCode;
     } else if (slotName === AD_SLOT_NAMES.SWIPE) {
       const interval = Number(row.swipe_interval);
       if (Number.isFinite(interval) && interval >= 2) {
         next.swipeAdFrequency = interval;
       }
-      if (adType === 'sponsor' && (bannerImageUrl || row.target_url)) {
+      if (adType === 'sponsor' && (bannerImageUrl || targetUrl)) {
         syncedSponsors.push({
           id: `sp-swipe-${String(row.id ?? '3')}`,
-          title: String(row.title ?? 'Sponsor Resmi Mode Swipe Berita'),
-          clientName: String(row.client_name ?? 'Mitra Sponsor Swipe'),
+          title: String(row.title ?? 'Sponsor Mode Swipe'),
+          clientName: String(row.client_name ?? 'Mitra Sponsor'),
           imageUrl: bannerImageUrl,
           targetUrl,
           position: 'swipe',
-          startDate: String(row.start_date ?? '2026-12-01'),
-          endDate: String(row.end_date ?? '2026-12-31'),
+          startDate: String(row.start_date ?? ''),
+          endDate: String(row.end_date ?? ''),
           active: isActive,
         });
       }
     }
   }
 
-  if (syncedSponsors.length > 0) {
-    next.sponsorBanners = syncedSponsors;
-  }
+  next.sponsorBanners =
+    syncedSponsors.length > 0 ? syncedSponsors : fallback.sponsorBanners;
 
   return next;
 }
@@ -398,59 +392,82 @@ function mapSettingsToAdsSlotRows(settings: AdSettings): Record<string, unknown>
       banner_image_url: swipeSponsor?.imageUrl || '',
       target_url: swipeSponsor ? sanitizeHttpUrl(swipeSponsor.targetUrl) : '',
       swipe_interval: settings.swipeAdFrequency,
-      is_active: true,
+      is_active: Boolean(swipeSponsor || settings.autoAdsEnabled),
     },
   ];
 }
 
-async function syncAdsSlotsToSupabase(settings: AdSettings): Promise<boolean> {
-  if (!supabase) return false;
-  try {
-    const rows = mapSettingsToAdsSlotRows(settings);
-    const { error } = await supabase
+async function syncAdsSlotsToSupabase(settings: AdSettings): Promise<void> {
+  if (!supabase) return;
+  const rows = mapSettingsToAdsSlotRows(settings);
+  const { error } = await supabase
+    .from('ads_slots')
+    .upsert(rows, { onConflict: 'slot_name' });
+
+  if (!error) return;
+
+  for (const row of rows) {
+    const slotName = String(row.slot_name);
+    const { data: existing, error: selectErr } = await supabase
       .from('ads_slots')
-      .upsert(rows, { onConflict: 'slot_name' });
-    if (!error) return true;
+      .select('slot_name')
+      .eq('slot_name', slotName)
+      .maybeSingle();
 
-    // Fallback: sequential update or insert if unique constraint differs
-    for (const row of rows) {
-      const slotName = String(row.slot_name);
-      const { data: existing } = await supabase
+    if (selectErr) {
+      throw new Error(`Gagal membaca ads_slots Supabase: ${selectErr.message}`);
+    }
+
+    if (existing) {
+      const { error: updateErr } = await supabase
         .from('ads_slots')
-        .select('slot_name')
-        .eq('slot_name', slotName)
-        .maybeSingle();
-
-      if (existing) {
-        await supabase.from('ads_slots').update(row).eq('slot_name', slotName);
-      } else {
-        await supabase.from('ads_slots').insert(row);
+        .update(row)
+        .eq('slot_name', slotName);
+      if (updateErr) {
+        throw new Error(`Gagal memperbarui ads_slots: ${updateErr.message}`);
+      }
+    } else {
+      const { error: insertErr } = await supabase.from('ads_slots').insert(row);
+      if (insertErr) {
+        throw new Error(`Gagal menyimpan ads_slots: ${insertErr.message}`);
       }
     }
-    return true;
-  } catch {
-    return false;
   }
 }
 
 /**
- * Lapisan Layanan Data CMS Harian Dialog
- * Terhubung ke tabel Supabase (`articles` & `ads_slots`) + Storage (`news-media`)
- * dengan fallback aman ke localStorage & data awal jika env key belum terpasang.
+ * Lapisan Layanan Data Nyata CMS Harian Dialog
+ * Menggunakan Supabase (`articles`, `ads_slots`, Storage `news-media`) saat dikonfigurasi,
+ * serta browser `localStorage` persisten (tanpa data dummy/mock).
  */
 export const cmsService = {
   // =========================================================================
-  // 1. CRUD ARTIKEL & BERITA (Synchronous Cache + Async Supabase Sync)
+  // 0. SESI PENGGUNA RUANG REDAKSI
+  // =========================================================================
+
+  getSavedSession(): AuthUser | null {
+    return safeReadStorage<AuthUser | null>(STORAGE_KEYS.SESSION, null);
+  },
+
+  saveSession(user: AuthUser): void {
+    safeWriteStorage(STORAGE_KEYS.SESSION, user);
+  },
+
+  clearSession(): void {
+    try {
+      window.localStorage.removeItem(STORAGE_KEYS.SESSION);
+    } catch {
+      // ignore
+    }
+  },
+
+  // =========================================================================
+  // 1. CRUD ARTIKEL & BERITA (Data Nyata — Tanpa Mock Data)
   // =========================================================================
 
   getAllArticles(): Article[] {
-    // TODO: Connect to Production Database (PostgreSQL / Firestore) & Object Storage (R2 / Cloud Storage)
-    const items = safeReadStorage<Article[]>(STORAGE_KEYS.ARTICLES, INITIAL_ARTICLES);
-    if (!Array.isArray(items) || items.length === 0) {
-      safeWriteStorage(STORAGE_KEYS.ARTICLES, INITIAL_ARTICLES);
-      return INITIAL_ARTICLES;
-    }
-    return items;
+    const items = safeReadStorage<Article[]>(STORAGE_KEYS.ARTICLES, []);
+    return Array.isArray(items) ? items : [];
   },
 
   getPublishedArticles(): Article[] {
@@ -461,10 +478,14 @@ export const cmsService = {
     return this.getAllArticles().find((a) => a.id === id);
   },
 
-  async fetchArticles(): Promise<{ articles: Article[]; source: 'supabase' | 'local' }> {
-    const localFallback = this.getAllArticles();
+  async fetchArticles(): Promise<{
+    articles: Article[];
+    source: 'supabase' | 'localStorage';
+    error?: string;
+  }> {
+    const localItems = this.getAllArticles();
     if (!supabase) {
-      return { articles: localFallback, source: 'local' };
+      return { articles: localItems, source: 'localStorage' };
     }
 
     try {
@@ -473,15 +494,23 @@ export const cmsService = {
         .select('*')
         .order('updated_at', { ascending: false });
 
-      if (error || !data || data.length === 0) {
-        return { articles: localFallback, source: 'local' };
+      if (error) {
+        return {
+          articles: localItems,
+          source: 'localStorage',
+          error: `Gagal memuat dari Supabase: ${error.message}`,
+        };
       }
 
-      const mapped = data.map((row) => mapRowToArticle(row as SupabaseRow));
+      const mapped = (data ?? []).map((row) => mapRowToArticle(row as SupabaseRow));
       safeWriteStorage(STORAGE_KEYS.ARTICLES, mapped);
       return { articles: mapped, source: 'supabase' };
-    } catch {
-      return { articles: localFallback, source: 'local' };
+    } catch (err) {
+      return {
+        articles: localItems,
+        source: 'localStorage',
+        error: err instanceof Error ? err.message : 'Koneksi Supabase bermasalah.',
+      };
     }
   },
 
@@ -496,7 +525,7 @@ export const cmsService = {
         .eq('status', 'published')
         .order('published_at', { ascending: false });
 
-      if (error || !data || data.length === 0) {
+      if (error || !data) {
         return localPublished;
       }
 
@@ -507,8 +536,7 @@ export const cmsService = {
   },
 
   async fetchArticleBySlug(slug: string): Promise<Article | null> {
-    const localMatch =
-      this.getAllArticles().find((a) => a.slug === slug) || null;
+    const localMatch = this.getAllArticles().find((a) => a.slug === slug) || null;
     if (!supabase) return localMatch;
 
     try {
@@ -528,29 +556,17 @@ export const cmsService = {
     }
   },
 
-  createArticle(
-    payload: Omit<Article, 'id' | 'slug' | 'updatedAt' | 'views' | 'swipeOrder'>
-  ): Article[] {
-    // TODO: Connect to Production Database (PostgreSQL / Firestore) & Object Storage (R2 / Cloud Storage)
-    const current = this.getAllArticles();
-    const maxOrder = current.reduce((max, item) => Math.max(max, item.swipeOrder || 0), 0);
-    const newArticle: Article = {
-      ...payload,
-      id: `art-${Date.now().toString(36)}`,
-      slug: slugifyTitle(payload.title) || `berita-${Date.now()}`,
-      updatedAt: new Date().toISOString(),
-      views: payload.status === 'published' ? 100 : 0,
-      swipeOrder: maxOrder + 1,
-    };
-    const updated = [newArticle, ...current];
-    safeWriteStorage(STORAGE_KEYS.ARTICLES, updated);
-    return updated;
-  },
-
   async createArticleAsync(
     payload: Omit<Article, 'id' | 'slug' | 'updatedAt' | 'views' | 'swipeOrder'>,
     thumbnailFile?: File | null
   ): Promise<{ articles: Article[]; syncedToSupabase: boolean }> {
+    if (!payload.title.trim()) {
+      throw new Error('Judul artikel wajib diisi.');
+    }
+    if (!payload.content || payload.content.length === 0) {
+      throw new Error('Isi naskah artikel wajib diisi.');
+    }
+
     let resolvedImageUrl = payload.imageUrl;
     if (thumbnailFile) {
       const uploaded = await uploadNewsImage(thumbnailFile, 'articles');
@@ -565,55 +581,53 @@ export const cmsService = {
     const current = this.getAllArticles();
     const maxOrder = current.reduce((max, item) => Math.max(max, item.swipeOrder || 0), 0);
     const baseSlug = slugifyTitle(enrichedPayload.title) || `berita-${Date.now()}`;
+    const uniqueSlug = `${baseSlug}-${Date.now().toString(36).slice(-4)}`;
 
     if (supabase) {
-      try {
-        const dbRow = mapArticleToSupabasePayload(
-          {
-            ...enrichedPayload,
-            slug: `${baseSlug}-${Date.now().toString(36).slice(-4)}`,
-            views: enrichedPayload.status === 'published' ? 100 : 0,
-            swipeOrder: maxOrder + 1,
-          },
-          { includeSlug: true }
+      const dbRow = mapArticleToSupabasePayload(
+        {
+          ...enrichedPayload,
+          slug: uniqueSlug,
+          views: 0,
+          swipeOrder: maxOrder + 1,
+        },
+        { includeSlug: true }
+      );
+
+      const { data, error } = await supabase
+        .from('articles')
+        .insert(dbRow)
+        .select('*')
+        .single();
+
+      if (error || !data) {
+        throw new Error(
+          `Gagal menyimpan artikel ke Supabase: ${error?.message || 'Respons kosong'}`
         );
-
-        const { data, error } = await supabase
-          .from('articles')
-          .insert(dbRow)
-          .select('*')
-          .single();
-
-        if (!error && data) {
-          const inserted = mapRowToArticle(data as SupabaseRow);
-          const next = [inserted, ...current];
-          safeWriteStorage(STORAGE_KEYS.ARTICLES, next);
-          return { articles: next, syncedToSupabase: true };
-        }
-      } catch {
-        // Fallback safely to local storage persistence below
       }
+
+      const inserted = mapRowToArticle(data as SupabaseRow);
+      const next = [inserted, ...current];
+      safeWriteStorage(STORAGE_KEYS.ARTICLES, next);
+      return { articles: next, syncedToSupabase: true };
     }
 
-    const localArticles = this.createArticle(enrichedPayload);
-    return { articles: localArticles, syncedToSupabase: false };
-  },
-
-  updateArticle(id: string, patch: Partial<Article>): Article[] {
-    // TODO: Connect to Production Database (PostgreSQL / Firestore) & Object Storage (R2 / Cloud Storage)
-    const current = this.getAllArticles();
-    const updated = current.map((art) =>
-      art.id === id
-        ? {
-            ...art,
-            ...patch,
-            slug: patch.title ? slugifyTitle(patch.title) : art.slug,
-            updatedAt: new Date().toISOString(),
-          }
-        : art
-    );
-    safeWriteStorage(STORAGE_KEYS.ARTICLES, updated);
-    return updated;
+    const nowIso = new Date().toISOString();
+    const newArticle: Article = {
+      ...enrichedPayload,
+      id: `art-${Date.now().toString(36)}`,
+      slug: uniqueSlug,
+      publishedAt: formatPublishedLabel(
+        enrichedPayload.status === 'published' ? nowIso : '',
+        enrichedPayload.status
+      ),
+      updatedAt: nowIso,
+      views: 0,
+      swipeOrder: maxOrder + 1,
+    };
+    const next = [newArticle, ...current];
+    safeWriteStorage(STORAGE_KEYS.ARTICLES, next);
+    return { articles: next, syncedToSupabase: false };
   },
 
   async updateArticleAsync(
@@ -627,49 +641,56 @@ export const cmsService = {
       resolvedPatch = { ...resolvedPatch, imageUrl: uploaded.url };
     }
 
-    const updatedLocal = this.updateArticle(id, resolvedPatch);
-
-    if (supabase) {
-      try {
-        const dbPatch = mapArticleToSupabasePayload(resolvedPatch, {
-          includeSlug: Boolean(resolvedPatch.title),
-        });
-        if (resolvedPatch.title) {
-          dbPatch.slug = slugifyTitle(resolvedPatch.title);
-        }
-
-        const { data, error } = await supabase
-          .from('articles')
-          .update(dbPatch)
-          .eq('id', id)
-          .select('*')
-          .maybeSingle();
-
-        if (!error && data) {
-          const mapped = mapRowToArticle(data as SupabaseRow);
-          const merged = updatedLocal.map((a) => (a.id === id ? mapped : a));
-          safeWriteStorage(STORAGE_KEYS.ARTICLES, merged);
-          return { articles: merged, syncedToSupabase: true };
-        }
-      } catch {
-        // Local storage already updated as fallback
-      }
+    const current = this.getAllArticles();
+    const target = current.find((a) => a.id === id);
+    if (!target) {
+      throw new Error('Artikel yang ingin diperbarui tidak ditemukan.');
     }
 
-    return { articles: updatedLocal, syncedToSupabase: false };
-  },
+    if (supabase) {
+      const dbPatch = mapArticleToSupabasePayload(resolvedPatch, {
+        includeSlug: Boolean(resolvedPatch.title),
+      });
+      if (resolvedPatch.title) {
+        dbPatch.slug = `${slugifyTitle(resolvedPatch.title)}-${id.slice(-4)}`;
+      }
 
-  updateArticleStatus(
-    id: string,
-    status: ArticleStatus,
-    extra?: { editorNote?: string; scheduledAt?: string; publishedAt?: string }
-  ): Article[] {
-    return this.updateArticle(id, {
-      status,
-      ...(extra?.editorNote !== undefined ? { editorNote: extra.editorNote } : {}),
-      ...(extra?.scheduledAt !== undefined ? { scheduledAt: extra.scheduledAt } : {}),
-      ...(extra?.publishedAt !== undefined ? { publishedAt: extra.publishedAt } : {}),
-    });
+      const { data, error } = await supabase
+        .from('articles')
+        .update(dbPatch)
+        .eq('id', id)
+        .select('*')
+        .maybeSingle();
+
+      if (error) {
+        throw new Error(`Gagal memperbarui artikel di Supabase: ${error.message}`);
+      }
+
+      const mapped = data
+        ? mapRowToArticle(data as SupabaseRow)
+        : {
+            ...target,
+            ...resolvedPatch,
+            slug: resolvedPatch.title ? slugifyTitle(resolvedPatch.title) : target.slug,
+            updatedAt: new Date().toISOString(),
+          };
+      const merged = current.map((a) => (a.id === id ? mapped : a));
+      safeWriteStorage(STORAGE_KEYS.ARTICLES, merged);
+      return { articles: merged, syncedToSupabase: true };
+    }
+
+    const updated = current.map((art) =>
+      art.id === id
+        ? {
+            ...art,
+            ...resolvedPatch,
+            slug: resolvedPatch.title ? slugifyTitle(resolvedPatch.title) : art.slug,
+            updatedAt: new Date().toISOString(),
+          }
+        : art
+    );
+    safeWriteStorage(STORAGE_KEYS.ARTICLES, updated);
+    return { articles: updated, syncedToSupabase: false };
   },
 
   async updateArticleStatusAsync(
@@ -677,82 +698,56 @@ export const cmsService = {
     status: ArticleStatus,
     extra?: { editorNote?: string; scheduledAt?: string; publishedAt?: string }
   ): Promise<{ articles: Article[]; syncedToSupabase: boolean }> {
-    const updatedLocal = this.updateArticleStatus(id, status, extra);
+    const nowIso = new Date().toISOString();
+    const displayPublished =
+      extra?.publishedAt ||
+      formatPublishedLabel(
+        status === 'published' ? extra?.scheduledAt || nowIso : '',
+        status
+      );
+
+    return this.updateArticleAsync(id, {
+      status,
+      publishedAt: displayPublished,
+      ...(extra?.editorNote !== undefined ? { editorNote: extra.editorNote } : {}),
+      ...(extra?.scheduledAt !== undefined ? { scheduledAt: extra.scheduledAt } : {}),
+    });
+  },
+
+  async incrementArticleViewsAsync(id: string): Promise<Article[]> {
+    const current = this.getAllArticles();
+    const target = current.find((a) => a.id === id);
+    if (!target) return current;
+
+    const nextViews = (target.views || 0) + 1;
+    const updated = current.map((a) => (a.id === id ? { ...a, views: nextViews } : a));
+    safeWriteStorage(STORAGE_KEYS.ARTICLES, updated);
 
     if (supabase) {
       try {
-        const dbPatch: Record<string, unknown> = {
-          status,
-          updated_at: new Date().toISOString(),
-        };
-
-        if (extra?.editorNote !== undefined) {
-          dbPatch.editor_notes = extra.editorNote;
-        }
-        if (extra?.scheduledAt !== undefined) {
-          dbPatch.scheduled_at =
-            extra.scheduledAt && !Number.isNaN(Date.parse(extra.scheduledAt))
-              ? new Date(extra.scheduledAt).toISOString()
-              : null;
-        }
-        if (status === 'published') {
-          dbPatch.published_at =
-            extra?.scheduledAt && !Number.isNaN(Date.parse(extra.scheduledAt))
-              ? new Date(extra.scheduledAt).toISOString()
-              : new Date().toISOString();
-        }
-
-        const { error } = await supabase
-          .from('articles')
-          .update(dbPatch)
-          .eq('id', id);
-
-        if (!error) {
-          return { articles: updatedLocal, syncedToSupabase: true };
-        }
+        await supabase.from('articles').update({ views: nextViews }).eq('id', id);
       } catch {
-        // Fallback preserved
+        // Non-critical analytics update
       }
     }
-
-    return { articles: updatedLocal, syncedToSupabase: false };
-  },
-
-  deleteArticle(id: string): Article[] {
-    // TODO: Connect to Production Database (PostgreSQL / Firestore) & Object Storage (R2 / Cloud Storage)
-    const updated = this.getAllArticles().filter((a) => a.id !== id);
-    safeWriteStorage(STORAGE_KEYS.ARTICLES, updated);
     return updated;
   },
 
   async deleteArticleAsync(id: string): Promise<Article[]> {
-    const updatedLocal = this.deleteArticle(id);
     if (supabase) {
-      try {
-        await supabase.from('articles').delete().eq('id', id);
-      } catch {
-        // Ignore remote error on preview fallback
+      const { error } = await supabase.from('articles').delete().eq('id', id);
+      if (error) {
+        throw new Error(`Gagal menghapus artikel di Supabase: ${error.message}`);
       }
     }
+    const updatedLocal = this.getAllArticles().filter((a) => a.id !== id);
+    safeWriteStorage(STORAGE_KEYS.ARTICLES, updatedLocal);
     return updatedLocal;
   },
 
   // =========================================================================
-  // 2. RINGKASAN SWIPE BERITA (Urutan Tampil, Ringkasan, & Status Aktif)
+  // 2. RINGKASAN SWIPE BERITA
   // =========================================================================
-
-  getActiveSwipeArticles(): Article[] {
-    return this.getPublishedArticles()
-      .filter((a) => a.swipeActive)
-      .sort((a, b) => (a.swipeOrder || 999) - (b.swipeOrder || 999));
-  },
-
-  updateSwipeConfig(
-    id: string,
-    config: { swipeSummary?: string; swipeOrder?: number; swipeActive?: boolean }
-  ): Article[] {
-    return this.updateArticle(id, config);
-  },
 
   async updateSwipeConfigAsync(
     id: string,
@@ -762,7 +757,10 @@ export const cmsService = {
     return res.articles;
   },
 
-  reorderSwipeArticle(id: string, direction: 'up' | 'down'): Article[] {
+  async reorderSwipeArticleAsync(
+    id: string,
+    direction: 'up' | 'down'
+  ): Promise<Article[]> {
     const all = this.getAllArticles();
     const publishedSorted = all
       .filter((a) => a.status === 'published')
@@ -783,33 +781,26 @@ export const cmsService = {
       if (a.id === targetItem.id) return { ...a, swipeOrder: currentOrder };
       return a;
     });
-    safeWriteStorage(STORAGE_KEYS.ARTICLES, updated);
-    return updated;
-  },
 
-  async reorderSwipeArticleAsync(
-    id: string,
-    direction: 'up' | 'down'
-  ): Promise<Article[]> {
-    const updated = this.reorderSwipeArticle(id, direction);
     const client = supabase;
     if (client) {
-      try {
-        const published = updated
-          .filter((a) => a.status === 'published')
-          .slice(0, 20);
-        await Promise.all(
-          published.map((item) =>
-            client
-              .from('articles')
-              .update({ swipe_order: item.swipeOrder })
-              .eq('id', item.id)
-          )
-        );
-      } catch {
-        // Local state already updated
+      const results = await Promise.all([
+        client
+          .from('articles')
+          .update({ swipe_order: targetOrder })
+          .eq('id', currentItem.id),
+        client
+          .from('articles')
+          .update({ swipe_order: currentOrder })
+          .eq('id', targetItem.id),
+      ]);
+      const failed = results.find((r) => r.error);
+      if (failed?.error) {
+        throw new Error(`Gagal mengubah urutan di Supabase: ${failed.error.message}`);
       }
     }
+
+    safeWriteStorage(STORAGE_KEYS.ARTICLES, updated);
     return updated;
   },
 
@@ -820,24 +811,32 @@ export const cmsService = {
   getAdSettings(): AdSettings {
     const settings = safeReadStorage<AdSettings>(
       STORAGE_KEYS.AD_SETTINGS,
-      INITIAL_AD_SETTINGS
+      DEFAULT_AD_SETTINGS
     );
-    return { ...INITIAL_AD_SETTINGS, ...settings };
+    return { ...DEFAULT_AD_SETTINGS, ...settings };
   },
 
   async fetchAdSettings(): Promise<{
     adSettings: AdSettings;
-    source: 'supabase' | 'local';
+    source: 'supabase' | 'localStorage';
+    error?: string;
   }> {
     const localFallback = this.getAdSettings();
     if (!supabase) {
-      return { adSettings: localFallback, source: 'local' };
+      return { adSettings: localFallback, source: 'localStorage' };
     }
 
     try {
       const { data, error } = await supabase.from('ads_slots').select('*');
-      if (error || !data || data.length === 0) {
-        return { adSettings: localFallback, source: 'local' };
+      if (error) {
+        return {
+          adSettings: localFallback,
+          source: 'localStorage',
+          error: `Gagal memuat pengaturan iklan dari Supabase: ${error.message}`,
+        };
+      }
+      if (!data || data.length === 0) {
+        return { adSettings: localFallback, source: 'supabase' };
       }
 
       const mapped = mapAdsSlotRowsToSettings(
@@ -846,19 +845,18 @@ export const cmsService = {
       );
       safeWriteStorage(STORAGE_KEYS.AD_SETTINGS, mapped);
       return { adSettings: mapped, source: 'supabase' };
-    } catch {
-      return { adSettings: localFallback, source: 'local' };
+    } catch (err) {
+      return {
+        adSettings: localFallback,
+        source: 'localStorage',
+        error: err instanceof Error ? err.message : 'Koneksi Supabase bermasalah.',
+      };
     }
   },
 
-  saveAdSettings(next: AdSettings): AdSettings {
-    safeWriteStorage(STORAGE_KEYS.AD_SETTINGS, next);
-    return next;
-  },
-
   async saveAdSettingsAsync(next: AdSettings): Promise<AdSettings> {
-    safeWriteStorage(STORAGE_KEYS.AD_SETTINGS, next);
     await syncAdsSlotsToSupabase(next);
+    safeWriteStorage(STORAGE_KEYS.AD_SETTINGS, next);
     return next;
   },
 
@@ -866,6 +864,11 @@ export const cmsService = {
     banner: Omit<SponsorBanner, 'id'>,
     bannerFile?: File | null
   ): Promise<AdSettings> {
+    const cleanUrl = sanitizeHttpUrl(banner.targetUrl);
+    if (!cleanUrl) {
+      throw new Error('URL tujuan sponsor wajib menggunakan http:// atau https://.');
+    }
+
     let imageUrl = banner.imageUrl;
     if (bannerFile) {
       const uploaded = await uploadNewsImage(bannerFile, 'ads');
@@ -876,7 +879,7 @@ export const cmsService = {
     const created: SponsorBanner = {
       ...banner,
       imageUrl,
-      targetUrl: sanitizeHttpUrl(banner.targetUrl),
+      targetUrl: cleanUrl,
       id: `sp-${Date.now().toString(36)}`,
     };
     const next: AdSettings = {
@@ -910,7 +913,7 @@ export const cmsService = {
   },
 
   // =========================================================================
-  // 4. GENERATOR KONTEN IG POST (Server Gemini API + Smart Fallback)
+  // 4. GENERATOR KONTEN IG POST (Server Gemini API)
   // =========================================================================
 
   async generateIgContent(input: {
@@ -919,7 +922,11 @@ export const cmsService = {
     content: string;
     summary: string;
     tags?: string[];
-  }): Promise<IgGeneratedContent> {
+  }): Promise<IgGeneratedContent & { warningMessage?: string }> {
+    if (!input.title.trim() || (!input.content.trim() && !input.summary.trim())) {
+      throw new Error('Judul dan isi berita wajib diisi sebelum membuat konten IG Post.');
+    }
+
     try {
       const res = await fetch('/api/gemini/ig-post', {
         method: 'POST',
@@ -927,76 +934,82 @@ export const cmsService = {
         body: JSON.stringify(input),
       });
 
+      const data = await res.json().catch(() => ({}));
+
       if (res.ok) {
-        const data = await res.json();
         return {
           source: 'gemini',
           visualHeadline: data.visualHeadline || input.title,
           keyPoints:
             Array.isArray(data.keyPoints) && data.keyPoints.length > 0
               ? data.keyPoints
-              : buildFallbackPoints(input.content, input.summary),
-          caption: data.caption || buildFallbackCaption(input),
+              : buildStructuredPoints(input.content, input.summary),
+          caption: data.caption || buildStructuredCaption(input),
           hashtags:
             Array.isArray(data.hashtags) && data.hashtags.length > 0
               ? data.hashtags
-              : buildFallbackHashtags(input.category, input.tags),
+              : buildStructuredHashtags(input.category, input.tags),
         };
       }
+
+      const reason =
+        typeof data?.message === 'string' && data.message
+          ? data.message
+          : 'Layanan AI Gemini tidak tersedia saat ini.';
+
+      return {
+        source: 'fallback',
+        warningMessage: reason,
+        visualHeadline:
+          input.title.length > 88 ? `${input.title.slice(0, 85)}...` : input.title,
+        keyPoints: buildStructuredPoints(input.content, input.summary),
+        caption: buildStructuredCaption(input),
+        hashtags: buildStructuredHashtags(input.category, input.tags),
+      };
     } catch {
-      // Network or server fallback handled deterministically below
+      return {
+        source: 'fallback',
+        warningMessage: 'Gagal menghubungi endpoint AI server — ringkasan disusun dari teks berita asli.',
+        visualHeadline:
+          input.title.length > 88 ? `${input.title.slice(0, 85)}...` : input.title,
+        keyPoints: buildStructuredPoints(input.content, input.summary),
+        caption: buildStructuredCaption(input),
+        hashtags: buildStructuredHashtags(input.category, input.tags),
+      };
     }
-
-    const points = buildFallbackPoints(input.content, input.summary);
-    const hashtags = buildFallbackHashtags(input.category, input.tags);
-    const cleanTitle =
-      input.title.length > 88 ? `${input.title.slice(0, 85)}...` : input.title;
-
-    return {
-      source: 'fallback',
-      visualHeadline: cleanTitle,
-      keyPoints: points,
-      caption: buildFallbackCaption(input),
-      hashtags,
-    };
   },
 
-  resetAllDemoData(): { articles: Article[]; adSettings: AdSettings } {
-    safeWriteStorage(STORAGE_KEYS.ARTICLES, INITIAL_ARTICLES);
-    safeWriteStorage(STORAGE_KEYS.AD_SETTINGS, INITIAL_AD_SETTINGS);
-    return { articles: INITIAL_ARTICLES, adSettings: INITIAL_AD_SETTINGS };
+  clearAllLocalData(): { articles: Article[]; adSettings: AdSettings } {
+    safeWriteStorage(STORAGE_KEYS.ARTICLES, []);
+    safeWriteStorage(STORAGE_KEYS.AD_SETTINGS, DEFAULT_AD_SETTINGS);
+    return { articles: [], adSettings: DEFAULT_AD_SETTINGS };
   },
 };
 
-function buildFallbackPoints(content: string, summary: string): string[] {
+function buildStructuredPoints(content: string, summary: string): string[] {
   const sentences = (content || summary)
     .replace(/\n+/g, ' ')
     .split(/(?<=[.!?])\s+/)
     .map((s) => s.trim())
-    .filter((s) => s.length > 20);
+    .filter((s) => s.length > 12);
 
-  if (sentences.length >= 3) {
+  if (sentences.length > 0) {
     return sentences.slice(0, 3).map((s) => (s.length > 110 ? `${s.slice(0, 107)}...` : s));
   }
-  return [
-    summary || 'Perkembangan utama telah dikonfirmasi langsung oleh tim redaksi.',
-    sentences[0] || 'Kebijakan berdampak langsung terhadap aktivitas masyarakat luas.',
-    'Simak liputan dan analisis lengkapnya di portal hariandialog.co.id.',
-  ];
+  return summary ? [summary.slice(0, 110)] : [];
 }
 
-function buildFallbackCaption(input: {
+function buildStructuredCaption(input: {
   title: string;
   summary: string;
   content: string;
 }): string {
   const lead = input.summary || input.content.slice(0, 220);
-  return `${input.title}\n\n${lead}\n\nBaca laporan selengkapnya dan ikuti perkembangan terkini hanya di portal resmi hariandialog.co.id atau klik tautan pada bio @hariandialog.`;
+  return `${input.title}\n\n${lead}\n\nBaca selengkapnya di portal hariandialog.co.id.`;
 }
 
-function buildFallbackHashtags(category: string, existingTags?: string[]): string[] {
+function buildStructuredHashtags(category: string, existingTags?: string[]): string[] {
   const base = existingTags && existingTags.length > 0 ? [...existingTags] : [];
-  const catTag = `#${category.replace(/[^a-zA-Z0-9]/g, '')}`;
-  const defaults = [catTag, '#HarianDialog', '#BeritaIndonesia', '#InfoTerkini', '#PortalBerita'];
-  return Array.from(new Set([...base, ...defaults])).slice(0, 7);
+  const catTag = category ? `#${category.replace(/[^a-zA-Z0-9]/g, '')}` : '';
+  return Array.from(new Set([...base, catTag, '#HarianDialog'].filter(Boolean))).slice(0, 7);
 }

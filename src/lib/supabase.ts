@@ -42,16 +42,17 @@ function readFileAsDataUrl(file: File): Promise<string> {
 }
 
 /**
- * Mengunggah gambar berita/banner ke Supabase Storage bucket `news-media` (folder `articles/`)
- * dan mengembalikan public URL-nya. Jika env Anon Key belum dikonfigurasi, otomatis fallback ke
- * preview lokal Data URL agar aplikasi tetap berjalan mulus.
+ * Mengunggah gambar berita/banner ke Supabase Storage bucket `news-media`
+ * (folder `articles/` atau `ads/`) dan mengembalikan public URL-nya.
+ * Jika Supabase belum dikonfigurasi, file gambar valid tetap dibaca dan disimpan sebagai Data URL.
  */
 export async function uploadNewsImage(
   file: File,
   folder: 'articles' | 'ads' = 'articles'
 ): Promise<{ url: string; source: 'supabase' | 'local' }> {
-  if (!file.type.startsWith('image/')) {
-    throw new Error('Format file harus berupa gambar (JPG, PNG, atau WebP).');
+  const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+  if (!allowedTypes.includes(file.type) && !file.type.startsWith('image/')) {
+    throw new Error('Format file harus berupa gambar (JPG, PNG, WebP, atau GIF).');
   }
   if (file.size > MAX_IMAGE_BYTES) {
     throw new Error(
@@ -62,31 +63,33 @@ export async function uploadNewsImage(
   }
 
   if (supabase) {
-    try {
-      const ext = file.name.split('.').pop()?.replace(/[^a-zA-Z0-9]/g, '') || 'jpg';
-      const safeName = file.name
-        .replace(/\.[^/.]+$/, '')
-        .toLowerCase()
-        .replace(/[^a-z0-9]/g, '-')
-        .slice(0, 40);
-      const filePath = `${folder}/${Date.now()}-${safeName || 'media'}.${ext}`;
+    const ext = file.name.split('.').pop()?.replace(/[^a-zA-Z0-9]/g, '') || 'jpg';
+    const safeName = file.name
+      .replace(/\.[^/.]+$/, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '-')
+      .slice(0, 40);
+    const filePath = `${folder}/${Date.now()}-${safeName || 'media'}.${ext}`;
 
-      const { error: uploadError } = await supabase.storage
-        .from('news-media')
-        .upload(filePath, file, {
-          cacheControl: '3600',
-          upsert: false,
-        });
+    const { error: uploadError } = await supabase.storage
+      .from('news-media')
+      .upload(filePath, file, {
+        cacheControl: '3600',
+        upsert: false,
+      });
 
-      if (!uploadError) {
-        const { data } = supabase.storage.from('news-media').getPublicUrl(filePath);
-        if (data?.publicUrl) {
-          return { url: data.publicUrl, source: 'supabase' };
-        }
-      }
-    } catch {
-      // Fallback to local Data URL below if storage bucket is unavailable in preview
+    if (uploadError) {
+      throw new Error(
+        `Gagal mengunggah gambar ke Supabase Storage (bucket news-media): ${uploadError.message}`
+      );
     }
+
+    const { data } = supabase.storage.from('news-media').getPublicUrl(filePath);
+    if (!data?.publicUrl) {
+      throw new Error('Gagal mendapatkan public URL gambar dari Supabase Storage.');
+    }
+
+    return { url: data.publicUrl, source: 'supabase' };
   }
 
   const localUrl = await readFileAsDataUrl(file);

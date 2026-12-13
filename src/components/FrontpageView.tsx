@@ -10,9 +10,11 @@ import {
   X,
   ExternalLink,
   TrendingUp,
+  PenSquare,
+  Loader2,
 } from 'lucide-react';
 import { AdSettings, Article, AuthUser, NewsCategory } from '../types/news';
-import { NEWS_CATEGORIES, POPULAR_TAGS } from '../data/mockNews';
+import { formatIndonesianDate, NEWS_CATEGORIES } from '../data/editorialConfig';
 import { sanitizeHttpUrl } from '../services/cmsService';
 import { NewsVisual } from './NewsVisual';
 import { InfoModalType } from './EditorialModals';
@@ -21,6 +23,7 @@ import { BrandLogo } from './BrandLogo';
 interface FrontpageViewProps {
   articles: Article[];
   adSettings: AdSettings;
+  isLoadingData?: boolean;
   darkMode: boolean;
   currentUser: AuthUser | null;
   initialCategory?: NewsCategory | 'SEMUA';
@@ -34,6 +37,7 @@ interface FrontpageViewProps {
 export const FrontpageView: React.FC<FrontpageViewProps> = ({
   articles,
   adSettings,
+  isLoadingData = false,
   darkMode,
   currentUser,
   initialCategory = 'SEMUA',
@@ -59,13 +63,27 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
     [articles]
   );
 
+  // Derive real tags from published articles
+  const popularTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const art of publishedArticles) {
+      for (const rawTag of art.tags) {
+        const tag = rawTag.trim();
+        if (tag) counts.set(tag, (counts.get(tag) || 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([tag]) => tag);
+  }, [publishedArticles]);
+
   const filteredArticles = useMemo(() => {
     return publishedArticles.filter((art) => {
       const matchCat = selectedCategory === 'SEMUA' || art.category === selectedCategory;
       const matchTag =
         !selectedTag ||
-        art.tags.some((t) => t.toLowerCase() === selectedTag.toLowerCase()) ||
-        (selectedTag === '#Epaper' && art.tags.includes('#Epaper'));
+        art.tags.some((t) => t.toLowerCase() === selectedTag.toLowerCase());
       const q = searchQuery.trim().toLowerCase();
       const matchSearch =
         !q ||
@@ -75,10 +93,18 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
         art.author.toLowerCase().includes(q);
       return matchCat && matchTag && matchSearch;
     });
-  }, [articles, selectedCategory, selectedTag, searchQuery]);
+  }, [publishedArticles, selectedCategory, selectedTag, searchQuery]);
 
   const heroArticle = filteredArticles.find((a) => a.isHero) || filteredArticles[0] || null;
   const gridArticles = filteredArticles.filter((a) => a.id !== heroArticle?.id);
+  const swipeHighlights = useMemo(
+    () =>
+      publishedArticles
+        .filter((a) => a.swipeActive)
+        .sort((a, b) => (a.swipeOrder || 999) - (b.swipeOrder || 999))
+        .slice(0, 8),
+    [publishedArticles]
+  );
   const popularArticles = useMemo(
     () => [...publishedArticles].sort((a, b) => b.views - a.views).slice(0, 5),
     [publishedArticles]
@@ -101,6 +127,8 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
     setSearchQuery('');
   };
 
+  const todayFormatted = useMemo(() => formatIndonesianDate(), []);
+
   return (
     <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#0B0F19] text-[#111827] dark:text-neutral-100 transition-colors">
       {/* Top Utility Bar */}
@@ -108,7 +136,7 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
         <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-2 text-xs">
           <div className="flex items-center gap-3 text-neutral-600 dark:text-neutral-400">
             <span className="font-semibold text-neutral-900 dark:text-neutral-200">
-              Jumat, 11 Desember 2026
+              {todayFormatted}
             </span>
             <span aria-hidden="true" className="hidden sm:inline text-neutral-300 dark:text-neutral-700">|</span>
             <span className="hidden sm:inline">hariandialog.co.id · Edisi Nasional</span>
@@ -167,7 +195,7 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
             </div>
             {headerSponsor ? (
               <a
-                href={sanitizeHttpUrl(headerSponsor.targetUrl)}
+                href={sanitizeHttpUrl(headerSponsor.targetUrl) || '#'}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex h-[90px] w-full items-center justify-between overflow-hidden rounded-lg border border-neutral-200 dark:border-neutral-700 bg-gradient-to-r from-[#111827] via-[#1E293B] to-[#C81E1E] px-5 text-white hover:opacity-95 transition-opacity"
@@ -182,7 +210,7 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                   <>
                     <div>
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-orange-300">
-                        Sponsor Resmi · {headerSponsor.clientName}
+                        Sponsor · {headerSponsor.clientName}
                       </p>
                       <p className="font-editorial text-base sm:text-lg font-bold">
                         {headerSponsor.title}
@@ -201,16 +229,18 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                     Google AdSense Leaderboard · Slot Header Aktif
                   </p>
                   <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                    Siap menayangkan iklan responsif 728×90 dengan visibilitas tinggi di atas lipatan layar.
+                    {adSettings.headerScript.trim()
+                      ? 'Skrip Google AdSense terpasang dari Dashboard Iklan.'
+                      : 'Slot aktif — tempel kode script AdSense di menu Manajemen Iklan.'}
                   </p>
                 </div>
                 <span className="rounded bg-neutral-200 dark:bg-neutral-800 px-2.5 py-1 font-mono-tabular text-[11px] text-neutral-600 dark:text-neutral-300 shrink-0">
-                  ca-pub · 728×90
+                  728×90
                 </span>
               </div>
             ) : (
               <div className="flex h-[90px] w-full items-center justify-center rounded-lg border border-dashed border-neutral-300 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/40 text-xs text-neutral-400">
-                Slot Header Leaderboard sedang dinonaktifkan dari Dashboard Iklan
+                Slot Iklan Header 728×90 belum diaktifkan
               </div>
             )}
           </div>
@@ -293,7 +323,7 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari judul berita, topik daerah, ekonomi, atau nama jurnalis..."
+                placeholder="Cari judul berita, topik, atau nama penulis..."
                 className="w-full bg-transparent text-sm text-white placeholder-neutral-500 focus:outline-none"
                 autoFocus
               />
@@ -317,118 +347,120 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
         )}
       </nav>
 
-      {/* Bar Popular Tags */}
-      <div className="border-b border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827]">
-        <div className="mx-auto flex max-w-[1280px] items-center gap-3 overflow-x-auto no-scrollbar px-4 sm:px-6 py-2.5 text-xs">
-          <span className="font-bold uppercase tracking-wider text-[#C81E1E] dark:text-orange-400 whitespace-nowrap shrink-0">
-            Topik Populer:
-          </span>
-          <div className="flex items-center gap-2">
-            {POPULAR_TAGS.map((tag) => {
-              const active = selectedTag === tag;
-              return (
-                <button
-                  key={tag}
-                  onClick={() => setSelectedTag(active ? null : tag)}
-                  className={`rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    active
-                      ? 'bg-[#111827] text-white dark:bg-[#C81E1E]'
-                      : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-700'
-                  }`}
-                >
-                  {tag}
-                </button>
-              );
-            })}
+      {/* Bar Popular Tags (Derived Dynamically from Published Articles) */}
+      {popularTags.length > 0 && (
+        <div className="border-b border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827]">
+          <div className="mx-auto flex max-w-[1280px] items-center gap-3 overflow-x-auto no-scrollbar px-4 sm:px-6 py-2.5 text-xs">
+            <span className="font-bold uppercase tracking-wider text-[#C81E1E] dark:text-orange-400 whitespace-nowrap shrink-0">
+              Topik Populer:
+            </span>
+            <div className="flex items-center gap-2">
+              {popularTags.map((tag) => {
+                const active = selectedTag === tag;
+                return (
+                  <button
+                    key={tag}
+                    onClick={() => setSelectedTag(active ? null : tag)}
+                    className={`rounded-md px-2.5 py-1 font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'bg-[#111827] text-white dark:bg-[#C81E1E]'
+                        : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-700'
+                    }`}
+                  >
+                    {tag}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* Story Highlight Strip (Pintu Masuk Swipe Berita) */}
-      <section
-        aria-label="Ringkasan Story Berita Hari Ini"
-        className="border-b border-neutral-200 dark:border-neutral-800 bg-white/70 dark:bg-[#0F172A]/50"
-      >
-        <div className="mx-auto max-w-[1280px] px-4 sm:px-6 py-4">
-          <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Zap className="h-4 w-4 text-[#F97316]" />
-              <h2 className="text-sm font-bold tracking-tight text-neutral-900 dark:text-white">
-                Sorotan Kilas Berita (Mode Swipe)
-              </h2>
-              <span className="hidden sm:inline text-xs text-neutral-500 dark:text-neutral-400">
-                · Ketuk kartu untuk membaca ringkas bergaya Story
-              </span>
-            </div>
-            <button
-              onClick={() => onOpenSwipe(publishedArticles.find((a) => a.swipeActive)?.id)}
-              className="text-xs font-semibold text-[#C81E1E] dark:text-orange-400 hover:underline whitespace-nowrap cursor-pointer"
-            >
-              Putar Semua Story →
-            </button>
-          </div>
-
-          <div className="flex items-stretch gap-3 overflow-x-auto no-scrollbar pb-1">
-            {publishedArticles
-              .filter((a) => a.swipeActive)
-              .sort((a, b) => (a.swipeOrder || 999) - (b.swipeOrder || 999))
-              .slice(0, 8)
-              .map((art, index) => (
+      {swipeHighlights.length > 0 && (
+        <section
+          aria-label="Ringkasan Story Berita Hari Ini"
+          className="border-b border-neutral-200 dark:border-neutral-800 bg-white/70 dark:bg-[#0F172A]/50"
+        >
+          <div className="mx-auto max-w-[1280px] px-4 sm:px-6 py-4">
+            <div className="mb-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Zap className="h-4 w-4 text-[#F97316]" />
+                <h2 className="text-sm font-bold tracking-tight text-neutral-900 dark:text-white">
+                  Sorotan Kilas Berita (Mode Swipe)
+                </h2>
+                <span className="hidden sm:inline text-xs text-neutral-500 dark:text-neutral-400">
+                  · Ketuk kartu untuk membaca ringkas bergaya Story
+                </span>
+              </div>
               <button
-                key={art.id}
-                onClick={() => onOpenSwipe(art.id)}
-                className="group flex w-[132px] sm:w-[144px] shrink-0 flex-col text-left cursor-pointer"
+                onClick={() => onOpenSwipe(swipeHighlights[0]?.id)}
+                className="text-xs font-semibold text-[#C81E1E] dark:text-orange-400 hover:underline whitespace-nowrap cursor-pointer"
               >
-                <div className="relative rounded-xl p-[2px] bg-gradient-to-tr from-[#C81E1E] via-[#F97316] to-amber-400 transition-transform duration-200 group-hover:-translate-y-0.5">
-                  <div className="overflow-hidden rounded-[10px] bg-neutral-900">
-                    <NewsVisual
-                      article={art}
-                      aspectClass="aspect-[3/4]"
-                      compact
-                      className="rounded-[10px]"
-                    />
-                    <div className="pointer-events-none absolute inset-[2px] rounded-[10px] bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
-                    <div className="pointer-events-none absolute top-2 left-2 rounded bg-black/60 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-white">
-                      0{index + 1}
-                    </div>
-                    <div className="pointer-events-none absolute bottom-2 left-2 right-2">
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-orange-300 truncate">
-                        {art.category}
-                      </p>
-                      <p className="mt-0.5 text-[11px] font-semibold leading-snug text-white line-clamp-2">
-                        {art.title}
-                      </p>
+                Putar Semua Story →
+              </button>
+            </div>
+
+            <div className="flex items-stretch gap-3 overflow-x-auto no-scrollbar pb-1">
+              {swipeHighlights.map((art, index) => (
+                <button
+                  key={art.id}
+                  onClick={() => onOpenSwipe(art.id)}
+                  className="group flex w-[132px] sm:w-[144px] shrink-0 flex-col text-left cursor-pointer"
+                >
+                  <div className="relative rounded-xl p-[2px] bg-gradient-to-tr from-[#C81E1E] via-[#F97316] to-amber-400 transition-transform duration-200 group-hover:-translate-y-0.5">
+                    <div className="overflow-hidden rounded-[10px] bg-neutral-900">
+                      <NewsVisual
+                        article={art}
+                        aspectClass="aspect-[3/4]"
+                        compact
+                        className="rounded-[10px]"
+                      />
+                      <div className="pointer-events-none absolute inset-[2px] rounded-[10px] bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
+                      <div className="pointer-events-none absolute top-2 left-2 rounded bg-black/60 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-white">
+                        0{index + 1}
+                      </div>
+                      <div className="pointer-events-none absolute bottom-2 left-2 right-2">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-orange-300 truncate">
+                          {art.category}
+                        </p>
+                        <p className="mt-0.5 text-[11px] font-semibold leading-snug text-white line-clamp-2">
+                          {art.title}
+                        </p>
+                      </div>
                     </div>
                   </div>
-                </div>
-              </button>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Breaking News / Exclusive Ticker */}
-      <div className="bg-[#C81E1E] text-white">
-        <div className="mx-auto flex max-w-[1280px] items-center overflow-hidden px-4 sm:px-6">
-          <div className="z-10 flex items-center gap-2 bg-[#991B1B] px-3 py-2 text-xs font-extrabold tracking-widest uppercase shrink-0">
-            <span>EXCLUSIVE</span>
-          </div>
-          <div className="relative flex-1 overflow-hidden py-2">
-            <div className="animate-ticker flex items-center gap-10 whitespace-nowrap pl-6">
-              {[...breakingArticles, ...breakingArticles].map((item, idx) => (
-                <button
-                  key={`${item.id}-${idx}`}
-                  onClick={() => onSelectArticle(item)}
-                  className="inline-flex items-center gap-2 text-xs font-medium text-white/95 hover:text-orange-200 transition-colors cursor-pointer"
-                >
-                  <span className="font-mono-tabular text-orange-200">[{item.category}]</span>
-                  <span>{item.title}</span>
                 </button>
               ))}
             </div>
           </div>
+        </section>
+      )}
+
+      {/* Breaking News Ticker (Only when real breaking/hero articles exist) */}
+      {breakingArticles.length > 0 && (
+        <div className="bg-[#C81E1E] text-white">
+          <div className="mx-auto flex max-w-[1280px] items-center overflow-hidden px-4 sm:px-6">
+            <div className="z-10 flex items-center gap-2 bg-[#991B1B] px-3 py-2 text-xs font-extrabold tracking-widest uppercase shrink-0">
+              <span>EXCLUSIVE</span>
+            </div>
+            <div className="relative flex-1 overflow-hidden py-2">
+              <div className="animate-ticker flex items-center gap-10 whitespace-nowrap pl-6">
+                {[...breakingArticles, ...breakingArticles].map((item, idx) => (
+                  <button
+                    key={`${item.id}-${idx}`}
+                    onClick={() => onSelectArticle(item)}
+                    className="inline-flex items-center gap-2 text-xs font-medium text-white/95 hover:text-orange-200 transition-colors cursor-pointer"
+                  >
+                    <span className="font-mono-tabular text-orange-200">[{item.category}]</span>
+                    <span>{item.title}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Main Content Grid: Left 70% + Right 30% */}
       <main className="mx-auto max-w-[1280px] px-4 sm:px-6 py-7">
@@ -452,7 +484,14 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           {/* Left 70% (8 cols) */}
           <div className="lg:col-span-8 space-y-8">
-            {heroArticle ? (
+            {isLoadingData && publishedArticles.length === 0 ? (
+              <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] p-12 text-center">
+                <Loader2 className="mx-auto h-7 w-7 animate-spin text-[#C81E1E]" />
+                <p className="mt-2 text-sm font-medium text-neutral-600 dark:text-neutral-300">
+                  Memuat berita terbaru dari server...
+                </p>
+              </div>
+            ) : heroArticle ? (
               <article className="group overflow-hidden rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] transition-shadow hover:shadow-md">
                 <div
                   onClick={() => onSelectArticle(heroArticle)}
@@ -505,6 +544,27 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                   </div>
                 </div>
               </article>
+            ) : publishedArticles.length === 0 ? (
+              <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] p-10 text-center space-y-4">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#C81E1E]/10 text-[#C81E1E]">
+                  <PenSquare className="h-6 w-6" />
+                </div>
+                <div>
+                  <h2 className="font-editorial text-xl font-bold text-neutral-900 dark:text-white">
+                    Belum Ada Berita yang Diterbitkan
+                  </h2>
+                  <p className="mt-1.5 mx-auto max-w-md text-sm text-neutral-500 dark:text-neutral-400">
+                    Portal ini siap digunakan dengan data nyata. Masuk ke Ruang Redaksi untuk menulis, mengunggah foto, dan menayangkan artikel pertama Anda.
+                  </p>
+                </div>
+                <button
+                  onClick={onOpenAdmin}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#C81E1E] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#991B1B] transition-colors cursor-pointer"
+                >
+                  <PenSquare className="h-4 w-4" />
+                  <span>Masuk Ruang Redaksi & Upload Artikel</span>
+                </button>
+              </div>
             ) : (
               <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] p-10 text-center">
                 <p className="font-editorial text-lg font-semibold text-neutral-900 dark:text-white">
@@ -530,7 +590,7 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                     Berita Terbaru & Liputan Daerah
                   </h2>
                   <span className="text-xs text-neutral-500 dark:text-neutral-400">
-                    Diperbarui hari ini
+                    {gridArticles.length} artikel lainnya
                   </span>
                 </div>
 
@@ -597,21 +657,17 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
               {adSettings.sidebarSlotActive ? (
                 <div className="flex h-[250px] flex-col items-center justify-center rounded-lg border border-dashed border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900/70 p-5 text-center">
                   <p className="text-xs font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-                    Space Iklan AdSense Square
+                    Space Iklan Sidebar Aktif
                   </p>
-                  <p className="mt-2 text-sm font-semibold text-neutral-800 dark:text-neutral-200">
-                    Display Ad Responsif (300×250)
+                  <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
+                    {adSettings.sidebarScript.trim()
+                      ? 'Unit iklan AdSense 300×250 telah dikonfigurasi.'
+                      : 'Tempel kode script AdSense 300×250 melalui Dashboard Manajemen Iklan.'}
                   </p>
-                  <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                    Terintegrasi otomatis dengan skrip AdSense dari Ruang Redaksi.
-                  </p>
-                  <span className="mt-4 rounded bg-neutral-200 dark:bg-neutral-800 px-2.5 py-1 font-mono-tabular text-[11px] text-neutral-600 dark:text-neutral-300">
-                    Slot ID: 3002508841
-                  </span>
                 </div>
               ) : (
                 <div className="flex h-[250px] items-center justify-center rounded-lg border border-dashed border-neutral-300 dark:border-neutral-800 text-xs text-neutral-400 text-center p-4">
-                  Slot Sidebar 300×250 dinonaktifkan
+                  Slot Sidebar 300×250 belum diaktifkan
                 </div>
               )}
             </div>
@@ -625,33 +681,39 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                     Terpopuler Hari Ini
                   </h2>
                 </div>
-                <span className="text-[11px] text-neutral-400">24 Jam</span>
+                <span className="text-[11px] text-neutral-400">Berdasarkan Pembaca</span>
               </div>
 
-              <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
-                {popularArticles.map((art, index) => (
-                  <button
-                    key={art.id}
-                    onClick={() => onSelectArticle(art)}
-                    className="group flex w-full items-start gap-3.5 py-3.5 first:pt-0 last:pb-0 text-left cursor-pointer"
-                  >
-                    <span className="font-editorial font-mono-tabular text-2xl font-bold leading-none text-neutral-300 dark:text-neutral-700 group-hover:text-[#C81E1E] transition-colors shrink-0">
-                      0{index + 1}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[11px] font-semibold text-[#C81E1E] dark:text-orange-400">
-                        {art.category}
-                      </p>
-                      <h3 className="mt-0.5 text-sm font-semibold leading-snug text-neutral-900 dark:text-neutral-100 group-hover:text-[#C81E1E] dark:group-hover:text-orange-400 transition-colors line-clamp-2">
-                        {art.title}
-                      </h3>
-                      <p className="mt-1 font-mono-tabular text-[11px] text-neutral-400">
-                        {art.views.toLocaleString('id-ID')} pembaca
-                      </p>
-                    </div>
-                  </button>
-                ))}
-              </div>
+              {popularArticles.length === 0 ? (
+                <p className="py-4 text-center text-xs text-neutral-500">
+                  Belum ada artikel tayang untuk diranking.
+                </p>
+              ) : (
+                <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
+                  {popularArticles.map((art, index) => (
+                    <button
+                      key={art.id}
+                      onClick={() => onSelectArticle(art)}
+                      className="group flex w-full items-start gap-3.5 py-3.5 first:pt-0 last:pb-0 text-left cursor-pointer"
+                    >
+                      <span className="font-editorial font-mono-tabular text-2xl font-bold leading-none text-neutral-300 dark:text-neutral-700 group-hover:text-[#C81E1E] transition-colors shrink-0">
+                        0{index + 1}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] font-semibold text-[#C81E1E] dark:text-orange-400">
+                          {art.category}
+                        </p>
+                        <h3 className="mt-0.5 text-sm font-semibold leading-snug text-neutral-900 dark:text-neutral-100 group-hover:text-[#C81E1E] dark:group-hover:text-orange-400 transition-colors line-clamp-2">
+                          {art.title}
+                        </h3>
+                        <p className="mt-1 font-mono-tabular text-[11px] text-neutral-400">
+                          {art.views.toLocaleString('id-ID')} pembaca
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Slot Banner Iklan Sponsor Kedua */}
@@ -662,7 +724,7 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
               </div>
               {sidebarSponsor ? (
                 <a
-                  href={sanitizeHttpUrl(sidebarSponsor.targetUrl)}
+                  href={sanitizeHttpUrl(sidebarSponsor.targetUrl) || '#'}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="block overflow-hidden rounded-lg border border-neutral-200 dark:border-neutral-700 bg-gradient-to-br from-[#111827] via-[#1F2937] to-[#9A3412] p-5 text-white hover:opacity-95 transition-opacity"
@@ -684,13 +746,13 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                     Periode tayang: {sidebarSponsor.startDate} s.d. {sidebarSponsor.endDate}
                   </p>
                   <span className="mt-4 inline-flex items-center gap-1.5 rounded bg-[#F97316] px-3 py-1.5 text-xs font-bold text-white">
-                    <span>Pelajari Penawaran</span>
+                    <span>Kunjungi Penawaran</span>
                     <ExternalLink className="h-3.5 w-3.5" />
                   </span>
                 </a>
               ) : (
                 <div className="rounded-lg border border-dashed border-neutral-300 dark:border-neutral-700 p-6 text-center text-xs text-neutral-500">
-                  Belum ada banner sponsor aktif untuk posisi sidebar. Atur melalui menu Manajemen Iklan di Dashboard Redaksi.
+                  Belum ada banner sponsor aktif untuk posisi sidebar. Atur melalui menu Manajemen Iklan di Ruang Redaksi.
                 </div>
               )}
             </div>
@@ -705,7 +767,7 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
             <span className="font-editorial text-sm font-bold text-neutral-900 dark:text-white">
               Harian Dialog
             </span>{' '}
-            · © 2026 PT Dialog Media Nusantara (hariandialog.co.id). Seluruh hak cipta dilindungi.
+            · © {new Date().getFullYear()} hariandialog.co.id.
           </div>
           <div className="flex items-center gap-5">
             <button onClick={() => onOpenInfoModal('redaksi')} className="hover:text-[#C81E1E] cursor-pointer">

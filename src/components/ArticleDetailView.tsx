@@ -30,6 +30,7 @@ interface ArticleDetailViewProps {
   onOpenSwipe: (articleId: string) => void;
   onOpenAuthOrAdmin: () => void;
   onNotify: (msg: string) => void;
+  onArticleViewed?: (articleId: string) => void;
 }
 
 export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
@@ -44,12 +45,14 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
   onOpenSwipe,
   onOpenAuthOrAdmin,
   onNotify,
+  onArticleViewed,
 }) => {
   const [copied, setCopied] = useState(false);
   const [resolvedArticle, setResolvedArticle] = useState<Article>(article);
 
   useEffect(() => {
     setResolvedArticle(article);
+    onArticleViewed?.(article.id);
     let cancelled = false;
     cmsService.fetchArticleBySlug(article.slug).then((fresh) => {
       if (!cancelled && fresh) {
@@ -59,7 +62,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [article]);
+  }, [article.id]);
 
   // SEO-Ready dynamic page title & meta description
   useEffect(() => {
@@ -318,11 +321,13 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
                         Penempatan Iklan Kontekstual di Tengah Berita
                       </p>
                       <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
-                        Dikelola langsung melalui menu Manajemen Iklan & AdSense di Ruang Redaksi.
+                        {adSettings.inArticleScript.trim()
+                          ? 'Skrip Google AdSense In-Article telah terpasang dari Dashboard Iklan.'
+                          : 'Slot aktif — tempel kode unit iklan In-Article di menu Manajemen Iklan.'}
                       </p>
                     </div>
                     <span className="rounded bg-neutral-100 dark:bg-neutral-800 px-3 py-1.5 font-mono-tabular text-[11px] text-neutral-600 dark:text-neutral-300 shrink-0">
-                      Slot: 5512904410
+                      In-Article
                     </span>
                   </div>
                 </div>

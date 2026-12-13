@@ -43,15 +43,16 @@ export const SwipeNewsView: React.FC<SwipeNewsViewProps> = ({
     (b) => b.active && b.position === 'swipe'
   );
 
-  // Build slide deck with safe AdSense / Sponsor slide every N news slides
+  // Build slide deck with AdSense / Sponsor slide only when configured
   const slides: SwipeSlide[] = useMemo(() => {
+    const hasConfiguredAd = Boolean(swipeSponsor || adSettings.autoAdsEnabled);
     const freq = Math.max(2, adSettings.swipeAdFrequency || 3);
     const result: SwipeSlide[] = [];
     let adCounter = 1;
 
     articles.forEach((article, idx) => {
       result.push({ type: 'news', id: `slide-${article.id}`, article });
-      if ((idx + 1) % freq === 0 && idx < articles.length - 1) {
+      if (hasConfiguredAd && (idx + 1) % freq === 0 && idx < articles.length - 1) {
         result.push({
           type: 'ad',
           id: `slide-ad-${adCounter}`,
@@ -63,7 +64,7 @@ export const SwipeNewsView: React.FC<SwipeNewsViewProps> = ({
     });
 
     return result;
-  }, [articles, adSettings.swipeAdFrequency, swipeSponsor]);
+  }, [articles, adSettings.swipeAdFrequency, adSettings.autoAdsEnabled, swipeSponsor]);
 
   const initialIndex = useMemo(() => {
     if (!initialArticleId) return 0;
@@ -158,7 +159,25 @@ export const SwipeNewsView: React.FC<SwipeNewsViewProps> = ({
     touchStartX.current = null;
   };
 
-  if (!currentSlide) return null;
+  if (!currentSlide) {
+    return (
+      <div className="min-h-screen bg-neutral-950 text-white flex flex-col items-center justify-center p-6 text-center space-y-4">
+        <BrandLogo size="md" onDark />
+        <h1 className="font-editorial text-2xl font-bold">
+          Belum Ada Berita untuk Mode Swipe
+        </h1>
+        <p className="max-w-sm text-xs leading-relaxed text-neutral-400">
+          Tambahkan dan publikasikan artikel melalui Ruang Redaksi agar otomatis tampil di Mode Swipe Berita.
+        </p>
+        <button
+          onClick={onClose}
+          className="rounded-xl bg-[#C81E1E] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#991B1B] cursor-pointer"
+        >
+          Kembali ke Portal Berita
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-neutral-950 text-white flex flex-col lg:flex-row items-center justify-center gap-8 px-0 sm:px-6 py-0 sm:py-6">
@@ -434,7 +453,7 @@ export const SwipeNewsView: React.FC<SwipeNewsViewProps> = ({
                       Penawaran resmi mitra Harian Dialog. Berlaku hingga {currentSlide.sponsor.endDate}.
                     </p>
                     <a
-                      href={sanitizeHttpUrl(currentSlide.sponsor.targetUrl)}
+                      href={sanitizeHttpUrl(currentSlide.sponsor.targetUrl) || '#'}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="mt-4 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#111827] text-xs font-bold text-white hover:bg-[#C81E1E] transition-colors"
@@ -446,23 +465,23 @@ export const SwipeNewsView: React.FC<SwipeNewsViewProps> = ({
                 ) : (
                   <>
                     <div className="flex items-center justify-between text-[11px] text-neutral-500">
-                      <span className="font-semibold">Google AdSense Native Story</span>
-                      <span className="font-mono-tabular">Ad #{currentSlide.adIndex}</span>
+                      <span className="font-semibold">Google AdSense Auto-Ads</span>
+                      <span className="font-mono-tabular">Slot #{currentSlide.adIndex}</span>
                     </div>
                     <div className="mt-3 flex h-44 flex-col items-center justify-center rounded-xl border border-dashed border-neutral-300 bg-neutral-100 p-4 text-center">
-                      <p className="font-editorial text-lg font-bold text-neutral-900">
-                        Solusi Investasi & Tabungan Emas Digital 2026
+                      <p className="font-editorial text-base font-bold text-neutral-900">
+                        Slot Iklan Native Mode Swipe Aktif
                       </p>
                       <p className="mt-1.5 text-xs text-neutral-600">
-                        Contoh tampilan Native Display Ad vertikal yang patuh kebijakan AdSense tanpa menutupi teks berita.
+                        Menampilkan unit AdSense atau banner sponsor posisi Swipe secara otomatis tiap {adSettings.swipeAdFrequency} berita.
                       </p>
                     </div>
                     <button
                       onClick={goNext}
                       className="mt-4 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#C81E1E] text-xs font-bold text-white hover:bg-[#991B1B] transition-colors cursor-pointer"
                     >
-                      <span>Pelajari Penawaran</span>
-                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>Lanjut ke Berita Berikutnya</span>
+                      <SkipForward className="h-3.5 w-3.5" />
                     </button>
                   </>
                 )}

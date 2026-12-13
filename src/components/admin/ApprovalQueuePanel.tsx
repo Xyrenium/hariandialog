@@ -11,6 +11,9 @@ import {
   Trash2,
   Edit3,
   Lock,
+  Plus,
+  Loader2,
+  AlertTriangle,
 } from 'lucide-react';
 import { Article, ArticleStatus, UserRole } from '../../types/news';
 import { NewsVisual } from '../NewsVisual';
@@ -18,13 +21,15 @@ import { NewsVisual } from '../NewsVisual';
 interface ApprovalQueuePanelProps {
   articles: Article[];
   userRole: UserRole;
-  onApproveAndPublish: (id: string, note: string) => void;
-  onReturnToReporter: (id: string, note: string) => void;
-  onResubmitForReview: (id: string) => void;
-  onSchedule: (id: string, scheduledAt: string, note: string) => void;
-  onToggleChecklist: (id: string, field: keyof Article['checklist']) => void;
+  isLoadingData?: boolean;
+  onCreateNew: () => void;
+  onApproveAndPublish: (id: string, note: string) => Promise<void>;
+  onReturnToReporter: (id: string, note: string) => Promise<void>;
+  onResubmitForReview: (id: string) => Promise<void>;
+  onSchedule: (id: string, scheduledAt: string, note: string) => Promise<void>;
+  onToggleChecklist: (id: string, field: keyof Article['checklist']) => Promise<void>;
   onEditArticle: (article: Article) => void;
-  onDeleteArticle: (id: string) => void;
+  onDeleteArticle: (id: string) => Promise<void>;
 }
 
 const STATUS_LABELS: Record<ArticleStatus, string> = {
@@ -34,9 +39,19 @@ const STATUS_LABELS: Record<ArticleStatus, string> = {
   rejected: 'Perlu Revisi',
 };
 
+function getDefaultScheduleDateTime(): string {
+  const nextHour = new Date(Date.now() + 60 * 60 * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${nextHour.getFullYear()}-${pad(nextHour.getMonth() + 1)}-${pad(
+    nextHour.getDate()
+  )}T${pad(nextHour.getHours())}:${pad(nextHour.getMinutes())}`;
+}
+
 export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
   articles,
   userRole,
+  isLoadingData = false,
+  onCreateNew,
   onApproveAndPublish,
   onReturnToReporter,
   onResubmitForReview,
@@ -47,11 +62,12 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
 }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | ArticleStatus>('all');
   const [search, setSearch] = useState('');
-  const [selectedId, setSelectedId] = useState<string>(
-    articles.find((a) => a.status === 'pending_review')?.id || articles[0]?.id || ''
-  );
+  const [selectedId, setSelectedId] = useState<string>('');
   const [draftNote, setDraftNote] = useState<string>('');
-  const [scheduleTime, setScheduleTime] = useState<string>('2026-12-13T15:00');
+  const [scheduleTime, setScheduleTime] = useState<string>(getDefaultScheduleDateTime);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const canReview = userRole === 'redaktur' || userRole === 'super_admin';
 
@@ -69,13 +85,30 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
   }, [articles, statusFilter, search]);
 
   const selected =
-    filtered.find((m) => m.id === selectedId) || filtered[0] || articles[0] || null;
+    filtered.find((m) => m.id === selectedId) || filtered[0] || null;
 
   useEffect(() => {
     if (selected) {
       setDraftNote(selected.editorNote || '');
+      setConfirmDeleteId(null);
+      setActionError(null);
     }
   }, [selected?.id]);
+
+  const runAction = async (label: string, fn: () => Promise<void>) => {
+    if (busyAction) return;
+    setActionError(null);
+    setBusyAction(label);
+    try {
+      await fn();
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Gagal memproses aksi artikel.'
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   const statusStyle = (status: ArticleStatus) => {
     if (status === 'published') {
@@ -92,20 +125,20 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-      {/* Left: Queue List */}
+      {/* Left: Real Article Data Table */}
       <div className="xl:col-span-7 flex flex-col rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] overflow-hidden">
         <div className="border-b border-neutral-200 dark:border-neutral-800 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-neutral-900 dark:text-white">
-                Daftar Naskah & Antrean Redaksi
+                Tabel Artikel & Antrean Redaksi
               </h2>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                Kelola status draft, antrean review, penolakan, dan publikasi langsung ke portal.
+                Menampilkan seluruh artikel tersimpan secara real-time beserta status publikasinya.
               </p>
             </div>
             <span className="font-mono-tabular text-xs font-semibold text-neutral-500 dark:text-neutral-400">
-              {filtered.length} naskah
+              {filtered.length} artikel
             </span>
           </div>
 
@@ -116,7 +149,7 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari judul naskah atau penulis..."
+                placeholder="Cari judul, kategori, atau penulis..."
                 className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 pl-8 pr-3 py-1.5 text-xs text-neutral-900 dark:text-white focus:border-[#C81E1E] focus:outline-none"
               />
             </div>
@@ -124,9 +157,9 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
               {(
                 [
                   ['all', 'Semua'],
-                  ['pending_review', 'Menunggu Review'],
+                  ['pending_review', 'Review'],
                   ['draft', 'Draft'],
-                  ['rejected', 'Perlu Revisi'],
+                  ['rejected', 'Revisi'],
                   ['published', 'Tayang'],
                 ] as const
               ).map(([st, label]) => (
@@ -146,59 +179,130 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
           </div>
         </div>
 
-        {filtered.length === 0 ? (
-          <div className="p-10 text-center">
-            <FileText className="mx-auto h-8 w-8 text-neutral-300 dark:text-neutral-700" />
-            <p className="mt-2 text-sm font-semibold text-neutral-800 dark:text-neutral-200">
-              Tidak ada naskah pada status ini
-            </p>
-            <p className="mt-1 text-xs text-neutral-500">
-              Ubah filter status atau buat artikel baru melalui Editor Artikel.
-            </p>
+        {isLoadingData ? (
+          <div className="p-12 text-center">
+            <Loader2 className="mx-auto h-7 w-7 animate-spin text-[#C81E1E]" />
+            <p className="mt-2 text-xs text-neutral-500">Memuat daftar artikel...</p>
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="p-10 text-center space-y-3">
+            <FileText className="mx-auto h-9 w-9 text-neutral-300 dark:text-neutral-700" />
+            <div>
+              <p className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">
+                {articles.length === 0
+                  ? 'Belum ada artikel tersimpan'
+                  : 'Tidak ada artikel yang cocok dengan filter'}
+              </p>
+              <p className="mt-1 text-xs text-neutral-500">
+                {articles.length === 0
+                  ? 'Tambahkan artikel pertama Anda melalui Editor Artikel agar langsung tampil di tabel ini.'
+                  : 'Coba ubah kata kunci pencarian atau filter status.'}
+              </p>
+            </div>
+            {articles.length === 0 && (
+              <button
+                type="button"
+                onClick={onCreateNew}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#C81E1E] px-4 py-2 text-xs font-bold text-white hover:bg-[#991B1B] transition-colors cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Tulis & Upload Artikel Pertama</span>
+              </button>
+            )}
           </div>
         ) : (
-          <div className="max-h-[620px] overflow-y-auto divide-y divide-neutral-100 dark:divide-neutral-800">
-            {filtered.map((item) => {
-              const isSelected = selected?.id === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    setSelectedId(item.id);
-                    setDraftNote(item.editorNote || '');
-                  }}
-                  className={`w-full text-left p-4 transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#C81E1E]/5 dark:bg-[#C81E1E]/15'
-                      : 'hover:bg-neutral-50 dark:hover:bg-neutral-800/40'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
-                        <span className="font-bold text-[#C81E1E] dark:text-orange-400">
-                          {item.category}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>{item.author}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono-tabular">{item.publishedAt}</span>
-                      </div>
-                      <h3 className="mt-1 text-sm font-bold text-neutral-900 dark:text-white leading-snug">
-                        {item.title}
-                      </h3>
-                    </div>
-                    <span
-                      className={`shrink-0 rounded-md border px-2 py-1 text-[11px] font-semibold ${statusStyle(
-                        item.status
-                      )}`}
+          <div className="max-h-[640px] overflow-auto">
+            <table className="w-full text-left border-collapse">
+              <thead className="sticky top-0 z-10 bg-neutral-50 dark:bg-neutral-900 border-b border-neutral-200 dark:border-neutral-800 text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                <tr>
+                  <th className="py-2.5 px-4">Artikel</th>
+                  <th className="py-2.5 px-3 hidden sm:table-cell">Status</th>
+                  <th className="py-2.5 px-3 hidden md:table-cell text-right">Pembaca</th>
+                  <th className="py-2.5 px-4 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
+                {filtered.map((item) => {
+                  const isSelected = selected?.id === item.id;
+                  return (
+                    <tr
+                      key={item.id}
+                      onClick={() => setSelectedId(item.id)}
+                      className={`cursor-pointer transition-colors ${
+                        isSelected
+                          ? 'bg-[#C81E1E]/5 dark:bg-[#C81E1E]/15'
+                          : 'hover:bg-neutral-50 dark:hover:bg-neutral-800/40'
+                      }`}
                     >
-                      {STATUS_LABELS[item.status]}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
+                      <td className="py-3 px-4">
+                        <div className="flex items-start gap-3">
+                          <div className="h-12 w-16 shrink-0 overflow-hidden rounded-md border border-neutral-200 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-800">
+                            <NewsVisual article={item} aspectClass="h-full w-full" compact />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-neutral-500 dark:text-neutral-400">
+                              <span className="font-bold text-[#C81E1E] dark:text-orange-400">
+                                {item.category}
+                              </span>
+                              <span>·</span>
+                              <span>{item.author}</span>
+                              <span className="sm:hidden">· {STATUS_LABELS[item.status]}</span>
+                            </div>
+                            <p className="mt-0.5 font-bold text-neutral-900 dark:text-white line-clamp-2 leading-snug">
+                              {item.title}
+                            </p>
+                            <p className="mt-0.5 font-mono-tabular text-[10px] text-neutral-400">
+                              {item.publishedAt}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 hidden sm:table-cell align-top">
+                        <span
+                          className={`inline-block whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-semibold ${statusStyle(
+                            item.status
+                          )}`}
+                        >
+                          {STATUS_LABELS[item.status]}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 hidden md:table-cell align-top text-right font-mono-tabular text-neutral-600 dark:text-neutral-300">
+                        {item.views.toLocaleString('id-ID')}
+                      </td>
+                      <td
+                        className="py-3 px-4 align-top text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => onEditArticle(item)}
+                            title="Edit Artikel"
+                            className="rounded-md border border-neutral-200 dark:border-neutral-700 p-1.5 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </button>
+                          {canReview && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfirmDeleteId((curr) =>
+                                  curr === item.id ? null : item.id
+                                )
+                              }
+                              title="Hapus Artikel"
+                              className="rounded-md border border-rose-500/30 p-1.5 text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </div>
@@ -229,7 +333,7 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
                 {canReview && (
                   <button
                     type="button"
-                    onClick={() => onDeleteArticle(selected.id)}
+                    onClick={() => setConfirmDeleteId(selected.id)}
                     title="Hapus Naskah"
                     className="inline-flex items-center justify-center rounded-md border border-rose-500/30 p-1.5 text-rose-600 hover:bg-rose-500/10 cursor-pointer"
                   >
@@ -238,6 +342,43 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
                 )}
               </div>
             </div>
+
+            {confirmDeleteId === selected.id && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs space-y-2">
+                <p className="font-semibold text-rose-800 dark:text-rose-200">
+                  Hapus artikel "{selected.title.slice(0, 60)}..." secara permanen?
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() =>
+                      runAction('delete', async () => {
+                        await onDeleteArticle(selected.id);
+                        setConfirmDeleteId(null);
+                      })
+                    }
+                    className="rounded-md bg-rose-600 px-3 py-1.5 font-bold text-white hover:bg-rose-700 cursor-pointer disabled:opacity-60"
+                  >
+                    {busyAction === 'delete' ? 'Menghapus...' : 'Ya, Hapus Permanen'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(null)}
+                    className="rounded-md border border-neutral-300 dark:border-neutral-700 px-3 py-1.5 font-semibold text-neutral-700 dark:text-neutral-300 cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {actionError && (
+              <div className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-700 dark:text-rose-300">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>{actionError}</span>
+              </div>
+            )}
 
             <NewsVisual
               article={selected}
@@ -261,7 +402,7 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
                 Ringkasan Swipe Berita ({selected.swipeSummary.length}/280 kar)
               </p>
               <p className="text-xs leading-relaxed text-neutral-700 dark:text-neutral-200">
-                {selected.swipeSummary}
+                {selected.swipeSummary || '-'}
               </p>
             </div>
 
@@ -274,9 +415,9 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
                 {(
                   [
                     ['fiveWOneH', 'Unsur 5W+1H & Verifikasi'],
-                    ['photoCleared', 'Foto Bebas Hak Cipta'],
+                    ['photoCleared', 'Foto Terverifikasi'],
                     ['swipeLengthOk', 'Ringkasan Swipe <= 280 kar'],
-                    ['seoTagsReady', 'Tag & Kategori SEO Lengkap'],
+                    ['seoTagsReady', 'Tag & Kategori Lengkap'],
                   ] as const
                 ).map(([key, label]) => {
                   const checked = selected.checklist[key];
@@ -284,8 +425,11 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
                     <button
                       key={key}
                       type="button"
-                      disabled={!canReview}
-                      onClick={() => canReview && onToggleChecklist(selected.id, key)}
+                      disabled={!canReview || Boolean(busyAction)}
+                      onClick={() =>
+                        canReview &&
+                        runAction(`check-${key}`, () => onToggleChecklist(selected.id, key))
+                      }
                       className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors ${
                         canReview ? 'cursor-pointer' : 'cursor-not-allowed opacity-75'
                       } ${
@@ -332,30 +476,45 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
                   />
                   <button
                     type="button"
-                    onClick={() => onSchedule(selected.id, scheduleTime, draftNote)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-1.5 text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 whitespace-nowrap cursor-pointer"
+                    disabled={Boolean(busyAction)}
+                    onClick={() =>
+                      runAction('schedule', () =>
+                        onSchedule(selected.id, scheduleTime, draftNote)
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-1.5 text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 whitespace-nowrap cursor-pointer disabled:opacity-60"
                   >
                     <CalendarClock className="h-3.5 w-3.5" />
-                    <span>Jadwalkan</span>
+                    <span>{busyAction === 'schedule' ? 'Menyimpan...' : 'Jadwalkan'}</span>
                   </button>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <button
                     type="button"
-                    onClick={() => onReturnToReporter(selected.id, draftNote)}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 transition-colors cursor-pointer"
+                    disabled={Boolean(busyAction)}
+                    onClick={() =>
+                      runAction('reject', () =>
+                        onReturnToReporter(selected.id, draftNote)
+                      )
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 transition-colors cursor-pointer disabled:opacity-60"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
-                    <span>Tolak / Perlu Revisi</span>
+                    <span>{busyAction === 'reject' ? 'Memproses...' : 'Tolak / Perlu Revisi'}</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => onApproveAndPublish(selected.id, draftNote)}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#C81E1E] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#991B1B] transition-colors shadow-sm cursor-pointer"
+                    disabled={Boolean(busyAction)}
+                    onClick={() =>
+                      runAction('approve', () =>
+                        onApproveAndPublish(selected.id, draftNote)
+                      )
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#C81E1E] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#991B1B] transition-colors shadow-sm cursor-pointer disabled:opacity-60"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    <span>Setujui & Tayangkan</span>
+                    <span>{busyAction === 'approve' ? 'Menayangkan...' : 'Setujui & Tayangkan'}</span>
                   </button>
                 </div>
               </div>
@@ -370,10 +529,15 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
                 {(selected.status === 'draft' || selected.status === 'rejected') && (
                   <button
                     type="button"
-                    onClick={() => onResubmitForReview(selected.id)}
-                    className="w-full rounded-lg bg-[#C81E1E] py-2.5 text-xs font-bold text-white hover:bg-[#991B1B] transition-colors cursor-pointer"
+                    disabled={Boolean(busyAction)}
+                    onClick={() =>
+                      runAction('resubmit', () => onResubmitForReview(selected.id))
+                    }
+                    className="w-full rounded-lg bg-[#C81E1E] py-2.5 text-xs font-bold text-white hover:bg-[#991B1B] transition-colors cursor-pointer disabled:opacity-60"
                   >
-                    Kirim Naskah ke Antrean Review
+                    {busyAction === 'resubmit'
+                      ? 'Mengirim...'
+                      : 'Kirim Naskah ke Antrean Review'}
                   </button>
                 )}
               </div>
@@ -382,7 +546,7 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
         ) : (
           <div className="py-12 text-center text-xs text-neutral-500">
             <AlertCircle className="mx-auto h-7 w-7 text-neutral-400 mb-2" />
-            Pilih salah satu naskah untuk meninjau.
+            Belum ada naskah dipilih untuk ditinjau.
           </div>
         )}
       </div>

@@ -1,7 +1,17 @@
 import React, { useState } from 'react';
-import { X, Shield, PenTool, Edit3, Lock, ArrowRight, Check } from 'lucide-react';
+import {
+  X,
+  Shield,
+  PenTool,
+  Edit3,
+  Lock,
+  ArrowRight,
+  Check,
+  User,
+  AlertTriangle,
+} from 'lucide-react';
 import { AuthUser, UserRole } from '../types/news';
-import { ROLE_PROFILES } from '../data/mockNews';
+import { ROLE_DEFAULT_TITLES } from '../data/editorialConfig';
 import { BrandLogo } from './BrandLogo';
 
 interface LoginModalProps {
@@ -23,8 +33,8 @@ const ROLE_DESCRIPTIONS: {
     subtitle: 'Menulis & mengirim draft liputan',
     permissions: [
       'Akses Editor Artikel & Ringkasan Swipe',
-      'Kirim draft ke antrean review redaktur',
-      'Tidak dapat menerbitkan langsung atau ubah iklan',
+      'Kirim naskah ke antrean review redaktur',
+      'Kelola revisi naskah milik sendiri',
     ],
     icon: <PenTool className="h-4 w-4 text-sky-600 dark:text-sky-400" />,
   },
@@ -35,7 +45,7 @@ const ROLE_DESCRIPTIONS: {
     permissions: [
       'Setujui, tolak, edit, & jadwalkan naskah',
       'Atur urutan & status aktif Swipe Berita',
-      'Akses AI Generator Artikel ke IG Post',
+      'Akses Generator Artikel ke IG Post',
     ],
     icon: <Edit3 className="h-4 w-4 text-orange-600 dark:text-orange-400" />,
   },
@@ -58,23 +68,40 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   onLogin,
 }) => {
   const [selectedRole, setSelectedRole] = useState<UserRole>('super_admin');
-  const [email, setEmail] = useState(ROLE_PROFILES.super_admin.email);
-  const [password, setPassword] = useState('••••••••••••');
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [jobTitle, setJobTitle] = useState('');
+  const [password, setPassword] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
-  const handleSelectRole = (role: UserRole) => {
-    setSelectedRole(role);
-    setEmail(ROLE_PROFILES[role].email);
-  };
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const profile = ROLE_PROFILES[selectedRole];
+    setErrorMsg(null);
+
+    if (fullName.trim().length < 3) {
+      setErrorMsg('Nama lengkap wajib diisi (minimal 3 karakter).');
+      return;
+    }
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setErrorMsg('Masukkan alamat email redaksi yang valid.');
+      return;
+    }
+    if (password.length < 6) {
+      setErrorMsg('Kata sandi minimal 6 karakter.');
+      return;
+    }
+
     onLogin({
-      ...profile,
-      email: email.trim() || profile.email,
+      id: `usr-${Date.now().toString(36)}`,
+      name: fullName.trim(),
+      email: cleanEmail,
+      role: selectedRole,
+      title: jobTitle.trim() || ROLE_DEFAULT_TITLES[selectedRole],
     });
+    setPassword('');
   };
 
   return (
@@ -94,7 +121,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 Masuk Ruang Redaksi
               </h2>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                Pilih peran simulasi untuk menguji hak akses CMS Harian Dialog
+                Masukkan identitas redaksi Anda dan pilih peran akses CMS
               </p>
             </div>
           </div>
@@ -108,9 +135,16 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-5 max-h-[85vh] overflow-y-auto">
+          {errorMsg && (
+            <div className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs font-medium text-rose-700 dark:text-rose-300">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 mb-3">
-              1. Pilih Simulasi Peran (Role Access Control)
+              1. Pilih Peran Akses (Role Access Control)
             </p>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {ROLE_DESCRIPTIONS.map((item) => {
@@ -119,7 +153,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   <button
                     key={item.role}
                     type="button"
-                    onClick={() => handleSelectRole(item.role)}
+                    onClick={() => setSelectedRole(item.role)}
                     className={`flex flex-col justify-between rounded-xl border p-3.5 text-left transition-all cursor-pointer ${
                       active
                         ? 'border-[#C81E1E] bg-[#C81E1E]/5 dark:bg-[#C81E1E]/15 ring-1 ring-[#C81E1E]'
@@ -159,27 +193,58 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-neutral-200 dark:border-neutral-800 pt-4">
             <div>
               <label className="block text-xs font-bold text-neutral-800 dark:text-neutral-200 mb-1.5">
-                Email Redaksi
+                Nama Lengkap *
+              </label>
+              <div className="relative">
+                <User className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-neutral-400" />
+                <input
+                  type="text"
+                  required
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Masukkan nama Anda"
+                  className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 pl-8 pr-3 py-2 text-xs text-neutral-900 dark:text-white focus:border-[#C81E1E] focus:outline-none"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-neutral-800 dark:text-neutral-200 mb-1.5">
+                Jabatan / Biro (Opsional)
+              </label>
+              <input
+                type="text"
+                value={jobTitle}
+                onChange={(e) => setJobTitle(e.target.value)}
+                placeholder={`Default: ${ROLE_DEFAULT_TITLES[selectedRole]}`}
+                className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 px-3 py-2 text-xs text-neutral-900 dark:text-white focus:border-[#C81E1E] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-neutral-800 dark:text-neutral-200 mb-1.5">
+                Email Redaksi *
               </label>
               <input
                 type="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                placeholder="nama@domain.co.id"
                 className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 px-3 py-2 text-xs text-neutral-900 dark:text-white focus:border-[#C81E1E] focus:outline-none"
               />
             </div>
             <div>
               <label className="block text-xs font-bold text-neutral-800 dark:text-neutral-200 mb-1.5">
-                Kata Sandi
+                Kata Sandi *
               </label>
               <div className="relative">
                 <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-neutral-400" />
                 <input
                   type="password"
                   required
+                  minLength={6}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Minimal 6 karakter"
                   className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 pl-8 pr-3 py-2 text-xs text-neutral-900 dark:text-white focus:border-[#C81E1E] focus:outline-none"
                 />
               </div>
@@ -188,7 +253,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-              Mode simulasi otentikasi lokal — siap dihubungkan ke Firebase Auth / SSO perusahaan.
+              Sesi redaksi tersimpan persisten di browser sampai Anda keluar.
             </p>
             <button
               type="submit"

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Megaphone,
   Upload,
@@ -14,17 +14,22 @@ import { AdSettings, SponsorBanner } from '../../types/news';
 
 interface AdManagerPanelProps {
   adSettings: AdSettings;
-  onSaveAdSettings: (next: AdSettings) => void;
+  onSaveAdSettings: (next: AdSettings) => Promise<void>;
   onAddSponsor: (
     banner: Omit<SponsorBanner, 'id'>,
     bannerFile?: File | null
-  ) => Promise<void> | void;
-  onToggleSponsor: (id: string, active: boolean) => void;
-  onDeleteSponsor: (id: string) => void;
+  ) => Promise<void>;
+  onToggleSponsor: (id: string, active: boolean) => Promise<void>;
+  onDeleteSponsor: (id: string) => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
 const MAX_BANNER_BYTES = 2 * 1024 * 1024; // 2 MB
+
+function getTodayIsoDate(offsetDays = 0): string {
+  const date = new Date(Date.now() + offsetDays * 86400_000);
+  return date.toISOString().slice(0, 10);
+}
 
 export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
   adSettings,
@@ -34,27 +39,50 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
   onDeleteSponsor,
   onNotify,
 }) => {
-  const [bannerTitle, setBannerTitle] = useState(
-    'Promo Akhir Tahun Bank Digital — Cashback QRIS 25%'
-  );
-  const [clientName, setClientName] = useState('Bank Nusantara Digital');
-  const [targetUrl, setTargetUrl] = useState('https://hariandialog.co.id/sponsor-promo');
+  const [draftSettings, setDraftSettings] = useState<AdSettings>(adSettings);
+  const [bannerTitle, setBannerTitle] = useState('');
+  const [clientName, setClientName] = useState('');
+  const [targetUrl, setTargetUrl] = useState('');
   const [position, setPosition] = useState<'header' | 'sidebar' | 'swipe'>('header');
-  const [startDate, setStartDate] = useState('2026-12-11');
-  const [endDate, setEndDate] = useState('2026-12-31');
+  const [startDate, setStartDate] = useState(() => getTodayIsoDate(0));
+  const [endDate, setEndDate] = useState(() => getTodayIsoDate(30));
   const [uploadedImage, setUploadedImage] = useState<string>('');
   const [bannerFile, setBannerFile] = useState<File | null>(null);
+  const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDraftSettings(adSettings);
+  }, [adSettings]);
+
+  const handleSaveSettings = async (override?: AdSettings, toastMessage?: string) => {
+    const payload = override || draftSettings;
+    setSettingsError(null);
+    setIsSavingSettings(true);
+    try {
+      await onSaveAdSettings(payload);
+      onNotify(toastMessage || 'Konfigurasi Google AdSense berhasil disimpan.');
+    } catch (err) {
+      setSettingsError(
+        err instanceof Error ? err.message : 'Gagal menyimpan pengaturan iklan.'
+      );
+    } finally {
+      setIsSavingSettings(false);
+    }
+  };
 
   const handleBannerUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     setUploadError(null);
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
-      setUploadError('File banner harus berupa gambar (JPG, PNG, atau WebP).');
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+    if (!allowedTypes.includes(file.type) && !file.type.startsWith('image/')) {
+      setUploadError('File banner harus berupa gambar (JPG, PNG, WebP, atau GIF).');
+      e.target.value = '';
       return;
     }
 
@@ -64,6 +92,7 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
           2
         )} MB). Batas maksimal file adalah 2 MB.`
       );
+      e.target.value = '';
       return;
     }
 
@@ -74,6 +103,9 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
         setUploadedImage(reader.result);
       }
     };
+    reader.onerror = () => {
+      setUploadError('Gagal membaca file gambar banner.');
+    };
     reader.readAsDataURL(file);
   };
 
@@ -81,13 +113,18 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
     e.preventDefault();
     if (isSubmitting) return;
     setFormError(null);
-    if (!bannerTitle.trim() || !clientName.trim()) {
-      setFormError('Nama klien dan pesan kampanye wajib diisi.');
+
+    if (!clientName.trim()) {
+      setFormError('Nama klien / sponsor wajib diisi.');
       return;
     }
-    const cleanUrl = targetUrl.trim() || 'https://hariandialog.co.id';
-    if (!/^https?:\/\//i.test(cleanUrl)) {
-      setFormError('URL tujuan harus menggunakan protokol http:// atau https:// yang valid.');
+    if (!bannerTitle.trim()) {
+      setFormError('Judul atau pesan kampanye banner wajib diisi.');
+      return;
+    }
+    const cleanUrl = targetUrl.trim();
+    if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) {
+      setFormError('URL tujuan wajib diisi dengan protokol http:// atau https://.');
       return;
     }
     if (startDate > endDate) {
@@ -110,8 +147,15 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
         },
         bannerFile
       );
+      setBannerTitle('');
+      setClientName('');
+      setTargetUrl('');
       setUploadedImage('');
       setBannerFile(null);
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Gagal menerbitkan banner sponsor.'
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -129,10 +173,14 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
                 Pengaturan Google AdSense & Frekuensi Swipe
               </h2>
             </div>
-            <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-              Tersimpan Persisten
-            </span>
           </div>
+
+          {settingsError && (
+            <div className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{settingsError}</span>
+            </div>
+          )}
 
           <div className="flex items-center justify-between rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/60 p-4">
             <div>
@@ -140,26 +188,29 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
                 Google AdSense Auto-Ads
               </p>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                Otomatis menempatkan iklan responsif sesuai tata letak pembaca.
+                Aktifkan penempatan slot iklan otomatis di portal dan Mode Swipe.
               </p>
             </div>
             <button
               type="button"
               role="switch"
-              aria-checked={adSettings.autoAdsEnabled}
-              onClick={() =>
-                onSaveAdSettings({
-                  ...adSettings,
-                  autoAdsEnabled: !adSettings.autoAdsEnabled,
-                })
-              }
+              disabled={isSavingSettings}
+              aria-checked={draftSettings.autoAdsEnabled}
+              onClick={() => {
+                const updated = {
+                  ...draftSettings,
+                  autoAdsEnabled: !draftSettings.autoAdsEnabled,
+                };
+                setDraftSettings(updated);
+                handleSaveSettings(updated);
+              }}
               className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
-                adSettings.autoAdsEnabled ? 'bg-[#C81E1E]' : 'bg-neutral-300 dark:bg-neutral-700'
+                draftSettings.autoAdsEnabled ? 'bg-[#C81E1E]' : 'bg-neutral-300 dark:bg-neutral-700'
               }`}
             >
               <span
                 className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform mt-0.5 ${
-                  adSettings.autoAdsEnabled ? 'translate-x-5.5' : 'translate-x-0.5'
+                  draftSettings.autoAdsEnabled ? 'translate-x-5.5' : 'translate-x-0.5'
                 }`}
               />
             </button>
@@ -171,7 +222,7 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
                 Frekuensi Slide Iklan di Mode Swipe Berita
               </label>
               <span className="font-mono-tabular text-xs font-bold text-[#C81E1E] dark:text-orange-400">
-                Tiap {adSettings.swipeAdFrequency} Slide Berita
+                Tiap {draftSettings.swipeAdFrequency} Slide Berita
               </span>
             </div>
             <div className="grid grid-cols-4 gap-2 pt-1">
@@ -179,12 +230,17 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
                 <button
                   key={num}
                   type="button"
+                  disabled={isSavingSettings}
                   onClick={() => {
-                    onSaveAdSettings({ ...adSettings, swipeAdFrequency: num });
-                    onNotify(`Frekuensi iklan Mode Swipe diatur menjadi setiap ${num} slide.`);
+                    const updated = { ...draftSettings, swipeAdFrequency: num };
+                    setDraftSettings(updated);
+                    handleSaveSettings(
+                      updated,
+                      `Frekuensi iklan Mode Swipe diatur menjadi setiap ${num} slide.`
+                    );
                   }}
                   className={`rounded-lg border py-2 font-mono-tabular text-xs font-bold transition-colors cursor-pointer ${
-                    adSettings.swipeAdFrequency === num
+                    draftSettings.swipeAdFrequency === num
                       ? 'border-[#C81E1E] bg-[#C81E1E] text-white'
                       : 'border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300'
                   }`}
@@ -205,26 +261,27 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    onSaveAdSettings({
-                      ...adSettings,
-                      headerSlotActive: !adSettings.headerSlotActive,
-                    })
+                    setDraftSettings((prev) => ({
+                      ...prev,
+                      headerSlotActive: !prev.headerSlotActive,
+                    }))
                   }
                   className={`rounded px-2 py-0.5 text-[11px] font-bold cursor-pointer ${
-                    adSettings.headerSlotActive
+                    draftSettings.headerSlotActive
                       ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
                       : 'bg-neutral-200 dark:bg-neutral-800 text-neutral-500'
                   }`}
                 >
-                  {adSettings.headerSlotActive ? 'Aktif' : 'Nonaktif'}
+                  {draftSettings.headerSlotActive ? 'Aktif' : 'Nonaktif'}
                 </button>
               </div>
               <textarea
                 rows={2}
-                value={adSettings.headerScript}
+                value={draftSettings.headerScript}
                 onChange={(e) =>
-                  onSaveAdSettings({ ...adSettings, headerScript: e.target.value })
+                  setDraftSettings((prev) => ({ ...prev, headerScript: e.target.value }))
                 }
+                placeholder='Tempel kode unit iklan AdSense 728x90 Anda di sini...'
                 className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 p-2.5 font-mono text-[11px] text-neutral-700 dark:text-neutral-300"
               />
             </div>
@@ -238,26 +295,27 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    onSaveAdSettings({
-                      ...adSettings,
-                      sidebarSlotActive: !adSettings.sidebarSlotActive,
-                    })
+                    setDraftSettings((prev) => ({
+                      ...prev,
+                      sidebarSlotActive: !prev.sidebarSlotActive,
+                    }))
                   }
                   className={`rounded px-2 py-0.5 text-[11px] font-bold cursor-pointer ${
-                    adSettings.sidebarSlotActive
+                    draftSettings.sidebarSlotActive
                       ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
                       : 'bg-neutral-200 dark:bg-neutral-800 text-neutral-500'
                   }`}
                 >
-                  {adSettings.sidebarSlotActive ? 'Aktif' : 'Nonaktif'}
+                  {draftSettings.sidebarSlotActive ? 'Aktif' : 'Nonaktif'}
                 </button>
               </div>
               <textarea
                 rows={2}
-                value={adSettings.sidebarScript}
+                value={draftSettings.sidebarScript}
                 onChange={(e) =>
-                  onSaveAdSettings({ ...adSettings, sidebarScript: e.target.value })
+                  setDraftSettings((prev) => ({ ...prev, sidebarScript: e.target.value }))
                 }
+                placeholder='Tempel kode unit iklan AdSense 300x250 Anda di sini...'
                 className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 p-2.5 font-mono text-[11px] text-neutral-700 dark:text-neutral-300"
               />
             </div>
@@ -271,26 +329,27 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    onSaveAdSettings({
-                      ...adSettings,
-                      inArticleSlotActive: !adSettings.inArticleSlotActive,
-                    })
+                    setDraftSettings((prev) => ({
+                      ...prev,
+                      inArticleSlotActive: !prev.inArticleSlotActive,
+                    }))
                   }
                   className={`rounded px-2 py-0.5 text-[11px] font-bold cursor-pointer ${
-                    adSettings.inArticleSlotActive
+                    draftSettings.inArticleSlotActive
                       ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
                       : 'bg-neutral-200 dark:bg-neutral-800 text-neutral-500'
                   }`}
                 >
-                  {adSettings.inArticleSlotActive ? 'Aktif' : 'Nonaktif'}
+                  {draftSettings.inArticleSlotActive ? 'Aktif' : 'Nonaktif'}
                 </button>
               </div>
               <textarea
                 rows={2}
-                value={adSettings.inArticleScript}
+                value={draftSettings.inArticleScript}
                 onChange={(e) =>
-                  onSaveAdSettings({ ...adSettings, inArticleScript: e.target.value })
+                  setDraftSettings((prev) => ({ ...prev, inArticleScript: e.target.value }))
                 }
+                placeholder='Tempel kode unit iklan In-Article AdSense Anda di sini...'
                 className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 p-2.5 font-mono text-[11px] text-neutral-700 dark:text-neutral-300"
               />
             </div>
@@ -298,11 +357,14 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
 
           <button
             type="button"
-            onClick={() => onNotify('Konfigurasi Google AdSense tersimpan ke penyimpanan persisten.')}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#111827] dark:bg-neutral-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-[#C81E1E] transition-colors cursor-pointer"
+            disabled={isSavingSettings}
+            onClick={() => handleSaveSettings(draftSettings)}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#111827] dark:bg-neutral-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-[#C81E1E] transition-colors cursor-pointer disabled:opacity-60"
           >
             <CheckCircle2 className="h-4 w-4" />
-            <span>Simpan Konfigurasi AdSense</span>
+            <span>
+              {isSavingSettings ? 'Menyimpan...' : 'Simpan Konfigurasi AdSense'}
+            </span>
           </button>
         </div>
       </div>
@@ -317,11 +379,11 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
             <div className="flex items-center gap-2">
               <Megaphone className="h-4 w-4 text-[#F97316]" />
               <h2 className="text-base font-bold text-neutral-900 dark:text-white">
-                Pasang Banner Sponsor Mandiri (Paid Ad)
+                Pasang Banner Sponsor Mandiri
               </h2>
             </div>
             <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-              Unggah gambar banner (maks 2 MB), atur URL tujuan, dan jadwalkan posisi penayangan.
+              Unggah gambar banner (maks 2 MB), isi URL tujuan, dan jadwalkan posisi penayangan.
             </p>
           </div>
 
@@ -341,6 +403,7 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
                 type="text"
                 value={clientName}
                 onChange={(e) => setClientName(e.target.value)}
+                placeholder="Nama perusahaan atau pengiklan"
                 className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 px-3 py-2 text-xs text-neutral-900 dark:text-white"
               />
             </div>
@@ -370,18 +433,20 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
               type="text"
               value={bannerTitle}
               onChange={(e) => setBannerTitle(e.target.value)}
+              placeholder="Judul kampanye sponsor..."
               className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 px-3 py-2 text-xs text-neutral-900 dark:text-white"
             />
           </div>
 
           <div>
             <label className="block text-xs font-bold text-neutral-800 dark:text-neutral-200 mb-1">
-              URL Tujuan (Landing Page Klien)
+              URL Tujuan (Landing Page Klien) *
             </label>
             <input
               type="url"
               value={targetUrl}
               onChange={(e) => setTargetUrl(e.target.value)}
+              placeholder="https://contoh-situs-klien.co.id"
               className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 px-3 py-2 font-mono text-xs text-neutral-900 dark:text-white"
             />
           </div>
@@ -445,7 +510,7 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
               <span>{uploadedImage ? 'Ganti Gambar Banner' : 'Upload Banner (Maks 2 MB)'}</span>
               <input
                 type="file"
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp,image/gif"
                 onChange={handleBannerUpload}
                 className="hidden"
               />
@@ -473,52 +538,58 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
             </span>
           </div>
 
-          <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
-            {adSettings.sponsorBanners.map((b) => (
-              <div key={b.id} className="flex items-center justify-between gap-3 py-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 text-[11px]">
-                    <span className="font-bold uppercase text-[#C81E1E] dark:text-orange-400">
-                      {b.position}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-semibold text-neutral-700 dark:text-neutral-300">
-                      {b.clientName}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono-tabular text-neutral-500">
-                      {b.startDate} s.d. {b.endDate}
-                    </span>
+          {adSettings.sponsorBanners.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-neutral-200 dark:border-neutral-800 p-5 text-center text-xs text-neutral-500">
+              Belum ada banner sponsor terpasang. Tambahkan melalui formulir di atas.
+            </p>
+          ) : (
+            <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
+              {adSettings.sponsorBanners.map((b) => (
+                <div key={b.id} className="flex items-center justify-between gap-3 py-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <span className="font-bold uppercase text-[#C81E1E] dark:text-orange-400">
+                        {b.position}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-semibold text-neutral-700 dark:text-neutral-300">
+                        {b.clientName}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono-tabular text-neutral-500">
+                        {b.startDate} s.d. {b.endDate}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs font-semibold text-neutral-900 dark:text-white truncate">
+                      {b.title}
+                    </p>
                   </div>
-                  <p className="mt-0.5 text-xs font-semibold text-neutral-900 dark:text-white truncate">
-                    {b.title}
-                  </p>
-                </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => onToggleSponsor(b.id, !b.active)}
-                    className={`rounded-md px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
-                      b.active
-                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                        : 'bg-neutral-200 dark:bg-neutral-800 text-neutral-500'
-                    }`}
-                  >
-                    {b.active ? 'Tayang' : 'Dijeda'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteSponsor(b.id)}
-                    aria-label="Hapus Sponsor"
-                    className="rounded-md p-1.5 text-neutral-400 hover:bg-rose-500/10 hover:text-rose-600 cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onToggleSponsor(b.id, !b.active)}
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                        b.active
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                          : 'bg-neutral-200 dark:bg-neutral-800 text-neutral-500'
+                      }`}
+                    >
+                      {b.active ? 'Tayang' : 'Dijeda'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteSponsor(b.id)}
+                      aria-label="Hapus Sponsor"
+                      className="rounded-md p-1.5 text-neutral-400 hover:bg-rose-500/10 hover:text-rose-600 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

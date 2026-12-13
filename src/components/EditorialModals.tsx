@@ -170,20 +170,20 @@ export const EditorialInfoModal: React.FC<EditorialInfoModalProps> = ({
           {type === 'kontak' && (
             <>
               <p>
-                PT Dialog Media Nusantara (<strong>hariandialog.co.id</strong>) menerima masukan pembaca, rilis resmi instansi, serta kerja sama penayangan iklan komersial dan advertorial.
+                Portal <strong>hariandialog.co.id</strong> menerima masukan pembaca, rilis resmi instansi, serta kerja sama penayangan iklan komersial.
               </p>
               <div className="space-y-3 rounded-lg border border-neutral-200 dark:border-neutral-800 p-4">
                 <div className="flex items-start gap-3">
                   <MapPin className="mt-0.5 h-4 w-4 text-[#C81E1E] shrink-0" />
-                  <span>Gedung Graha Dialog Lt. 4, Jl. Kebon Sirih Raya No. 88, Menteng, Jakarta Pusat 10340</span>
+                  <span>Redaksi Harian Dialog — Indonesia</span>
                 </div>
                 <div className="flex items-center gap-3">
                   <Mail className="h-4 w-4 text-[#C81E1E] shrink-0" />
-                  <span>redaksi@hariandialog.co.id · iklan@hariandialog.co.id</span>
+                  <span>redaksi@hariandialog.co.id</span>
                 </div>
                 <div className="flex items-center gap-3">
                   <Phone className="h-4 w-4 text-[#C81E1E] shrink-0" />
-                  <span className="font-mono-tabular">(021) 398-44120</span>
+                  <span>Hubungi melalui email resmi redaksi untuk informasi nomor desk liputan.</span>
                 </div>
               </div>
             </>
@@ -196,10 +196,10 @@ export const EditorialInfoModal: React.FC<EditorialInfoModalProps> = ({
                 <span>Mengacu Standar Dewan Pers Indonesia</span>
               </div>
               <p>
-                Setiap berita yang dipublikasikan melalui portal Harian Dialog dan format Swipe Berita wajib melalui proses verifikasi dua sumber, berimbang, dan tidak mengandung unsur ujaran kebencian maupun disinformasi.
+                Setiap berita yang dipublikasikan melalui portal Harian Dialog dan format Swipe Berita wajib melalui proses verifikasi sumber, berimbang, dan tidak mengandung disinformasi.
               </p>
               <p>
-                Pembaca berhak mengajukan hak jawab dan koreksi faktual terhadap pemberitaan melalui kanal resmi redaksi maksimal 2x24 jam setelah publikasi.
+                Pembaca berhak mengajukan hak jawab dan koreksi faktual terhadap pemberitaan melalui kanal resmi redaksi.
               </p>
             </>
           )}
@@ -208,26 +208,11 @@ export const EditorialInfoModal: React.FC<EditorialInfoModalProps> = ({
             <div className="space-y-3">
               <div className="flex items-center gap-2 font-semibold text-[#C81E1E] dark:text-orange-400">
                 <Users className="h-4 w-4" />
-                <span>Struktur Dewan Redaksi 2026</span>
+                <span>Informasi Pengelola Redaksi</span>
               </div>
-              <dl className="divide-y divide-neutral-200 dark:divide-neutral-800 border-y border-neutral-200 dark:border-neutral-800">
-                <div className="flex justify-between py-2.5">
-                  <dt className="text-neutral-500">Pemimpin Redaksi</dt>
-                  <dd className="font-semibold">Arif Rahman Hakim</dd>
-                </div>
-                <div className="flex justify-between py-2.5">
-                  <dt className="text-neutral-500">Redaktur Pelaksana</dt>
-                  <dd className="font-semibold">Nadia Kusuma</dd>
-                </div>
-                <div className="flex justify-between py-2.5">
-                  <dt className="text-neutral-500">Koordinator Daerah & Ibukota</dt>
-                  <dd className="font-semibold">Raka Pradipta</dd>
-                </div>
-                <div className="flex justify-between py-2.5">
-                  <dt className="text-neutral-500">Editor Ekonomi & Bisnis</dt>
-                  <dd className="font-semibold">Bima Santoso</dd>
-                </div>
-              </dl>
+              <p className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
+                Pengelolaan berita, review naskah, dan manajemen iklan dikelola langsung melalui sistem Ruang Redaksi Harian Dialog oleh akun Wartawan, Redaktur, dan Super Admin terdaftar.
+              </p>
             </div>
           )}
 
@@ -235,27 +220,41 @@ export const EditorialInfoModal: React.FC<EditorialInfoModalProps> = ({
             <div className="space-y-3">
               <div className="flex items-center gap-2 font-semibold text-[#C81E1E]">
                 <Radio className="h-4 w-4" />
-                <span>Liputan Langsung Redaksi — Jumat, 11 Des 2026</span>
+                <span>
+                  Berita Terkini —{' '}
+                  {new Intl.DateTimeFormat('id-ID', {
+                    weekday: 'long',
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                  }).format(new Date())}
+                </span>
               </div>
-              <div className="divide-y divide-neutral-200 dark:divide-neutral-800 border border-neutral-200 dark:border-neutral-800 rounded-lg">
-                {articles.slice(0, 4).map((item) => (
-                  <button
-                    key={item.id}
-                    onClick={() => {
-                      onClose();
-                      onSelectArticle(item);
-                    }}
-                    className="w-full text-left p-3.5 hover:bg-neutral-50 dark:hover:bg-neutral-800/60 transition-colors cursor-pointer"
-                  >
-                    <p className="font-mono-tabular text-[11px] font-semibold text-[#C81E1E] dark:text-orange-400">
-                      {item.publishedAt} · {item.category}
-                    </p>
-                    <p className="mt-1 font-semibold text-neutral-900 dark:text-white leading-snug">
-                      {item.title}
-                    </p>
-                  </button>
-                ))}
-              </div>
+              {articles.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-neutral-200 dark:border-neutral-800 p-6 text-center text-xs text-neutral-500">
+                  Belum ada berita tayang saat ini.
+                </p>
+              ) : (
+                <div className="divide-y divide-neutral-200 dark:divide-neutral-800 border border-neutral-200 dark:border-neutral-800 rounded-lg">
+                  {articles.slice(0, 4).map((item) => (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        onClose();
+                        onSelectArticle(item);
+                      }}
+                      className="w-full text-left p-3.5 hover:bg-neutral-50 dark:hover:bg-neutral-800/60 transition-colors cursor-pointer"
+                    >
+                      <p className="font-mono-tabular text-[11px] font-semibold text-[#C81E1E] dark:text-orange-400">
+                        {item.publishedAt} · {item.category}
+                      </p>
+                      <p className="mt-1 font-semibold text-neutral-900 dark:text-white leading-snug">
+                        {item.title}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>

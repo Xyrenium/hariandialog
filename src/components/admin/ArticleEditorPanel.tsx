@@ -13,9 +13,12 @@ import {
   Save,
   AlertTriangle,
   X,
+  Image as ImageIcon,
+  Link2,
 } from 'lucide-react';
 import { Article, ArticleStatus, NewsCategory, UserRole } from '../../types/news';
-import { NEWS_CATEGORIES, NEWS_IMAGES } from '../../data/mockNews';
+import { NEWS_CATEGORIES } from '../../data/editorialConfig';
+import { sanitizeHttpUrl } from '../../services/cmsService';
 
 interface ArticleEditorPanelProps {
   userRole: UserRole;
@@ -26,17 +29,8 @@ interface ArticleEditorPanelProps {
     payload: Omit<Article, 'id' | 'slug' | 'updatedAt' | 'views' | 'swipeOrder'>,
     editingId?: string,
     thumbnailFile?: File | null
-  ) => Promise<void> | void;
+  ) => Promise<void>;
 }
-
-const PRESET_THUMBNAILS = [
-  { label: 'Jakarta & MRT', url: NEWS_IMAGES.jakartaMrt },
-  { label: 'Sidang & Hukum', url: NEWS_IMAGES.hukumSidang },
-  { label: 'Ekonomi & QRIS', url: NEWS_IMAGES.ekonomiQris },
-  { label: 'Kereta & Nataru', url: NEWS_IMAGES.nataruStasiun },
-  { label: 'Stadion Olahraga', url: NEWS_IMAGES.olahragaStadion },
-  { label: 'Pelabuhan Daerah', url: NEWS_IMAGES.daerahPelabuhan },
-];
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
 
@@ -48,19 +42,37 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
   onSaveArticle,
 }) => {
   const [title, setTitle] = useState('');
-  const [category, setCategory] = useState<NewsCategory>('EKONOMI');
+  const [category, setCategory] = useState<NewsCategory | ''>('');
   const [author, setAuthor] = useState(defaultAuthor);
-  const [tagsInput, setTagsInput] = useState('#Ekonomi, #UMKM, #Digitalisasi');
-  const [thumbnailUrl, setThumbnailUrl] = useState<string>(NEWS_IMAGES.ekonomiQris);
+  const [tagsInput, setTagsInput] = useState('');
+  const [thumbnailUrl, setThumbnailUrl] = useState<string>('');
+  const [imageUrlInput, setImageUrlInput] = useState<string>('');
   const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
-  const [imageCaption, setImageCaption] = useState(
-    'Ilustrasi liputan lapangan tim redaksi Harian Dialog.'
-  );
+  const [selectedFileInfo, setSelectedFileInfo] = useState<string>('');
+  const [imageCaption, setImageCaption] = useState('');
   const [body, setBody] = useState('');
   const [swipeSummary, setSwipeSummary] = useState('');
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+
+  const resetForm = () => {
+    setTitle('');
+    setCategory('');
+    setAuthor(defaultAuthor);
+    setTagsInput('');
+    setThumbnailUrl('');
+    setImageUrlInput('');
+    setThumbnailFile(null);
+    setSelectedFileInfo('');
+    setImageCaption('');
+    setBody('');
+    setSwipeSummary('');
+    setFormErrors({});
+    setUploadError(null);
+    setSubmitError(null);
+  };
 
   useEffect(() => {
     if (editingArticle) {
@@ -68,24 +80,22 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
       setCategory(editingArticle.category);
       setAuthor(editingArticle.author);
       setTagsInput(editingArticle.tags.join(', '));
-      setThumbnailUrl(editingArticle.imageUrl || NEWS_IMAGES.jakartaMrt);
+      setThumbnailUrl(editingArticle.imageUrl || '');
+      setImageUrlInput(
+        editingArticle.imageUrl && /^https?:\/\//i.test(editingArticle.imageUrl)
+          ? editingArticle.imageUrl
+          : ''
+      );
       setThumbnailFile(null);
+      setSelectedFileInfo('');
       setImageCaption(editingArticle.imageCaption);
       setBody(editingArticle.content.join('\n\n'));
       setSwipeSummary(editingArticle.swipeSummary);
       setFormErrors({});
       setUploadError(null);
+      setSubmitError(null);
     } else {
-      setTitle('');
-      setCategory('EKONOMI');
-      setAuthor(defaultAuthor);
-      setTagsInput('#Ekonomi, #Nasional');
-      setThumbnailUrl(NEWS_IMAGES.ekonomiQris);
-      setThumbnailFile(null);
-      setImageCaption('Dokumentasi liputan redaksi Harian Dialog.');
-      setBody('');
-      setSwipeSummary('');
-      setFormErrors({});
+      resetForm();
     }
   }, [editingArticle, defaultAuthor]);
 
@@ -96,8 +106,10 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
-      setUploadError('Format file harus berupa gambar (JPG, PNG, atau WebP).');
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+    if (!allowedTypes.includes(file.type) && !file.type.startsWith('image/')) {
+      setUploadError('Format file harus berupa gambar (JPG, PNG, WebP, atau GIF).');
+      e.target.value = '';
       return;
     }
 
@@ -105,19 +117,53 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
       setUploadError(
         `Ukuran file terlalu besar (${(file.size / (1024 * 1024)).toFixed(
           2
-        )} MB). Maksimal ukuran gambar adalah 2 MB agar performa portal tetap cepat.`
+        )} MB). Maksimal ukuran gambar adalah 2 MB.`
       );
+      e.target.value = '';
       return;
     }
 
     setThumbnailFile(file);
+    setImageUrlInput('');
+    setSelectedFileInfo(
+      `${file.name} (${(file.size / 1024).toFixed(0)} KB)`
+    );
+
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         setThumbnailUrl(reader.result);
       }
     };
+    reader.onerror = () => {
+      setUploadError('Gagal membaca file gambar dari perangkat Anda.');
+    };
     reader.readAsDataURL(file);
+  };
+
+  const handleApplyExternalImageUrl = (val: string) => {
+    setImageUrlInput(val);
+    setUploadError(null);
+    if (!val.trim()) {
+      if (!thumbnailFile) setThumbnailUrl('');
+      return;
+    }
+    const clean = sanitizeHttpUrl(val);
+    if (clean) {
+      setThumbnailFile(null);
+      setSelectedFileInfo('');
+      setThumbnailUrl(clean);
+    } else {
+      setUploadError('URL gambar eksternal harus diawali http:// atau https://.');
+    }
+  };
+
+  const clearThumbnail = () => {
+    setThumbnailUrl('');
+    setImageUrlInput('');
+    setThumbnailFile(null);
+    setSelectedFileInfo('');
+    setUploadError(null);
   };
 
   const applyFormatSnippet = (snippet: string) => {
@@ -126,7 +172,13 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
 
   const autoGenerateSwipeSummary = () => {
     const cleaned = body.replace(/\n+/g, ' ').trim();
-    if (!cleaned && !title.trim()) return;
+    if (!cleaned && !title.trim()) {
+      setFormErrors((prev) => ({
+        ...prev,
+        swipeSummary: 'Isi judul atau naskah berita terlebih dahulu untuk merangkum otomatis.',
+      }));
+      return;
+    }
     const sentences = cleaned.split(/(?<=[.!?])\s+/).slice(0, 2).join(' ');
     const base = sentences || title.trim();
     const trimmed = base.length > 275 ? `${base.slice(0, 272)}...` : base;
@@ -140,15 +192,21 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
       errors.title = 'Judul berita wajib diisi (minimal 10 karakter).';
     }
     if (!category) {
-      errors.category = 'Kategori berita wajib dipilih.';
+      errors.category = 'Kategori kanal wajib dipilih.';
     }
-    if (!body.trim() || body.trim().length < 40) {
-      errors.body = 'Isi berita wajib diisi minimal 40 karakter.';
+    if (!author.trim() || author.trim().length < 2) {
+      errors.author = 'Nama penulis wajib diisi.';
+    }
+    if (!body.trim() || body.trim().length < 30) {
+      errors.body = 'Isi naskah berita wajib diisi (minimal 30 karakter).';
     }
     if (swipeSummary.trim().length === 0) {
       errors.swipeSummary = 'Ringkasan Swipe Berita wajib diisi.';
     } else if (swipeSummary.length > 280) {
       errors.swipeSummary = 'Ringkasan Swipe maksimal 280 karakter.';
+    }
+    if (imageUrlInput.trim() && !sanitizeHttpUrl(imageUrlInput)) {
+      errors.image = 'URL gambar tidak valid. Gunakan protokol http:// atau https://.';
     }
 
     setFormErrors(errors);
@@ -156,7 +214,9 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
   };
 
   const submitWithStatus = async (targetStatus: ArticleStatus) => {
-    if (!validate() || isSubmitting) return;
+    if (!validate() || isSubmitting || !category) return;
+
+    setSubmitError(null);
 
     const tags = tagsInput
       .split(',')
@@ -165,12 +225,12 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
       .map((t) => (t.startsWith('#') ? t : `#${t}`));
 
     const paragraphs = body
-      .split('\n\n')
+      .split(/\n{2,}|\n/)
       .map((p) => p.trim())
       .filter(Boolean);
 
     const wordsCount = body.trim().split(/\s+/).length;
-    const readMinutes = Math.max(2, Math.ceil(wordsCount / 180));
+    const readMinutes = Math.max(1, Math.ceil(wordsCount / 180));
 
     setIsSubmitting(true);
     try {
@@ -179,12 +239,12 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
           title: title.trim(),
           category,
           status: targetStatus,
-          author: author.trim() || defaultAuthor,
+          author: author.trim(),
           authorRole:
             userRole === 'wartawan'
-              ? 'Wartawan Harian Dialog'
+              ? 'Wartawan'
               : userRole === 'redaktur'
-              ? 'Redaktur Pelaksana'
+              ? 'Redaktur / Editor'
               : 'Pemimpin Redaksi',
           publishedAt:
             targetStatus === 'published'
@@ -193,23 +253,25 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
               ? 'Draft'
               : 'Menunggu Review',
           readTime: `${readMinutes} mnt baca`,
-          imageUrl: thumbnailUrl,
-          imageCaption: imageCaption.trim() || `Dokumentasi ${category} — Harian Dialog.`,
+          imageUrl: thumbnailUrl || null,
+          imageCaption: imageCaption.trim(),
           visualTheme: 'crimson',
           excerpt: swipeSummary.trim().slice(0, 200),
           swipePoints: [
-            swipeSummary.trim().slice(0, 115),
-            paragraphs[0]?.slice(0, 115) || 'Fakta utama terverifikasi oleh redaksi Harian Dialog.',
-            'Baca liputan selengkapnya di portal hariandialog.co.id.',
+            swipeSummary.trim().slice(0, 120),
+            ...(paragraphs[0] ? [paragraphs[0].slice(0, 120)] : []),
+            ...(paragraphs[1] ? [paragraphs[1].slice(0, 120)] : []),
           ],
           swipeSummary: swipeSummary.trim().slice(0, 280),
           swipeActive: true,
           content: paragraphs,
-          tags: tags.length > 0 ? tags : ['#BeritaTerkini'],
+          tags,
           editorNote:
             targetStatus === 'draft'
               ? 'Disimpan sebagai draft oleh penulis.'
-              : 'Diajukan dari Editor Artikel untuk ditinjau redaktur.',
+              : targetStatus === 'pending_review'
+              ? 'Diajukan dari Editor Artikel untuk ditinjau redaktur.'
+              : 'Diterbitkan langsung oleh redaksi.',
           checklist: {
             fiveWOneH: paragraphs.length >= 1,
             photoCleared: Boolean(thumbnailUrl),
@@ -221,6 +283,16 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
         editingArticle?.id,
         thumbnailFile
       );
+
+      if (!editingArticle) {
+        resetForm();
+      }
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error
+          ? err.message
+          : 'Terjadi kesalahan saat mengunggah atau menyimpan artikel.'
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -230,15 +302,15 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-      {/* Left: Article Form with Validation */}
+      {/* Left: Article Form with Real Validation */}
       <div className="xl:col-span-7 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] p-5 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 dark:border-neutral-800 pb-3">
           <div>
             <h2 className="text-base font-bold text-neutral-900 dark:text-white">
-              {editingArticle ? 'Edit Naskah Berita' : 'Editor Artikel & Berita Baru'}
+              {editingArticle ? 'Edit Naskah Berita' : 'Tambah & Upload Artikel Baru'}
             </h2>
             <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              Seluruh kolom bertanda (*) wajib diisi dengan validasi otomatis sebelum tersimpan.
+              Seluruh kolom bertanda (*) wajib diisi. Data tersimpan langsung ke database/storage tanpa dummy.
             </p>
           </div>
           {editingArticle && (
@@ -253,6 +325,16 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
           )}
         </div>
 
+        {submitError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs font-medium text-rose-700 dark:text-rose-300"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{submitError}</span>
+          </div>
+        )}
+
         <div className="space-y-4">
           <div>
             <label className="block text-xs font-bold text-neutral-800 dark:text-neutral-200 mb-1.5">
@@ -265,7 +347,7 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
                 setTitle(e.target.value);
                 setFormErrors((prev) => ({ ...prev, title: '' }));
               }}
-              placeholder="Contoh: Pemerintah Daerah Resmikan Koridor Transportasi Terintegrasi..."
+              placeholder="Tulis judul berita yang jelas dan informatif..."
               className={`w-full rounded-lg border bg-neutral-50 dark:bg-neutral-900 px-3.5 py-2.5 font-editorial text-base font-bold text-neutral-900 dark:text-white focus:outline-none ${
                 formErrors.title
                   ? 'border-rose-500'
@@ -286,88 +368,126 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
               </label>
               <select
                 value={category}
-                onChange={(e) => setCategory(e.target.value as NewsCategory)}
-                className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 px-3 py-2 text-xs font-semibold text-neutral-900 dark:text-white focus:border-[#C81E1E] focus:outline-none"
+                onChange={(e) => {
+                  setCategory(e.target.value as NewsCategory | '');
+                  setFormErrors((prev) => ({ ...prev, category: '' }));
+                }}
+                className={`w-full rounded-lg border bg-neutral-50 dark:bg-neutral-900 px-3 py-2 text-xs font-semibold text-neutral-900 dark:text-white focus:outline-none ${
+                  formErrors.category
+                    ? 'border-rose-500'
+                    : 'border-neutral-200 dark:border-neutral-700 focus:border-[#C81E1E]'
+                }`}
               >
+                <option value="">-- Pilih Kategori Berita --</option>
                 {NEWS_CATEGORIES.map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
                   </option>
                 ))}
               </select>
+              {formErrors.category && (
+                <p className="mt-1 text-xs font-semibold text-rose-600 dark:text-rose-400">
+                  {formErrors.category}
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-xs font-bold text-neutral-800 dark:text-neutral-200 mb-1.5">
-                Nama Penulis / Wartawan
+                Nama Penulis / Wartawan *
               </label>
               <input
                 type="text"
                 value={author}
-                onChange={(e) => setAuthor(e.target.value)}
-                className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 px-3 py-2 text-xs text-neutral-900 dark:text-white focus:border-[#C81E1E] focus:outline-none"
+                onChange={(e) => {
+                  setAuthor(e.target.value);
+                  setFormErrors((prev) => ({ ...prev, author: '' }));
+                }}
+                placeholder="Nama penulis berita"
+                className={`w-full rounded-lg border bg-neutral-50 dark:bg-neutral-900 px-3 py-2 text-xs text-neutral-900 dark:text-white focus:outline-none ${
+                  formErrors.author
+                    ? 'border-rose-500'
+                    : 'border-neutral-200 dark:border-neutral-700 focus:border-[#C81E1E]'
+                }`}
               />
+              {formErrors.author && (
+                <p className="mt-1 text-xs font-semibold text-rose-600 dark:text-rose-400">
+                  {formErrors.author}
+                </p>
+              )}
             </div>
           </div>
 
-          {/* Thumbnail Upload with Size Validation & Live Preview */}
+          {/* Real Thumbnail Upload (File + External URL) */}
           <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/40 p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-xs font-bold text-neutral-800 dark:text-neutral-200">
-                Gambar Thumbnail Berita (Maks 2 MB)
+                Gambar Thumbnail Berita (Opsional · Maks 2 MB)
               </label>
-              <span className="text-[11px] text-neutral-500">JPG / PNG / WebP</span>
+              <span className="text-[11px] text-neutral-500">JPG / PNG / WebP / GIF</span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <label className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer shrink-0">
                 <Upload className="h-3.5 w-3.5 text-[#C81E1E]" />
-                <span>Upload File Lokal</span>
+                <span>{thumbnailFile ? 'Ganti File Gambar' : 'Upload File Gambar'}</span>
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
                   onChange={handleImageUpload}
                   className="hidden"
                 />
               </label>
 
-              <select
-                value={
-                  PRESET_THUMBNAILS.some((p) => p.url === thumbnailUrl)
-                    ? thumbnailUrl
-                    : ''
-                }
-                onChange={(e) => {
-                  if (e.target.value) {
-                    setThumbnailUrl(e.target.value);
-                    setThumbnailFile(null);
-                    setUploadError(null);
-                  }
-                }}
-                className="flex-1 min-w-[180px] rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2.5 py-2 text-xs text-neutral-800 dark:text-neutral-200"
-              >
-                <option value="">-- Atau pilih foto galeri redaksi --</option>
-                {PRESET_THUMBNAILS.map((p) => (
-                  <option key={p.url} value={p.url}>
-                    Galeri: {p.label}
-                  </option>
-                ))}
-              </select>
+              <div className="relative flex-1">
+                <Link2 className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-neutral-400" />
+                <input
+                  type="url"
+                  value={imageUrlInput}
+                  onChange={(e) => handleApplyExternalImageUrl(e.target.value)}
+                  placeholder="Atau tempel URL gambar eksternal (https://...)"
+                  className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 pl-8 pr-3 py-2 text-xs text-neutral-800 dark:text-neutral-200 focus:border-[#C81E1E] focus:outline-none"
+                />
+              </div>
+
+              {thumbnailUrl && (
+                <button
+                  type="button"
+                  onClick={clearThumbnail}
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-rose-500/30 px-2.5 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>Hapus</span>
+                </button>
+              )}
             </div>
 
-            {uploadError && (
+            {selectedFileInfo && (
+              <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                File dipilih: {selectedFileInfo}
+              </p>
+            )}
+
+            {(uploadError || formErrors.image) && (
               <div className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-700 dark:text-rose-300">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span>{uploadError}</span>
+                <span>{uploadError || formErrors.image}</span>
               </div>
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
-              <div className="overflow-hidden rounded-lg border border-neutral-200 dark:border-neutral-700 aspect-[16/9] bg-neutral-200 dark:bg-neutral-800">
-                <img
-                  src={thumbnailUrl}
-                  alt="Preview Thumbnail Berita"
-                  className="h-full w-full object-cover"
-                />
+              <div className="overflow-hidden rounded-lg border border-neutral-200 dark:border-neutral-700 aspect-[16/9] bg-neutral-200/70 dark:bg-neutral-800 flex items-center justify-center">
+                {thumbnailUrl ? (
+                  <img
+                    src={thumbnailUrl}
+                    alt="Preview Thumbnail Berita"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex flex-col items-center gap-1.5 px-3 text-center text-neutral-500 dark:text-neutral-400">
+                    <ImageIcon className="h-6 w-6 opacity-60" />
+                    <span className="text-[11px]">Belum ada gambar dipilih</span>
+                  </div>
+                )}
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-400 mb-1">
@@ -377,7 +497,8 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
                   rows={3}
                   value={imageCaption}
                   onChange={(e) => setImageCaption(e.target.value)}
-                  className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-2 text-xs text-neutral-800 dark:text-neutral-200"
+                  placeholder="Tulis keterangan foto dan kredit fotografer..."
+                  className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-2 text-xs text-neutral-800 dark:text-neutral-200 focus:border-[#C81E1E] focus:outline-none"
                 />
               </div>
             </div>
@@ -385,13 +506,13 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
 
           <div>
             <label className="block text-xs font-bold text-neutral-800 dark:text-neutral-200 mb-1.5">
-              Tags / Topik Populer
+              Tags / Topik (pisahkan dengan koma)
             </label>
             <input
               type="text"
               value={tagsInput}
               onChange={(e) => setTagsInput(e.target.value)}
-              placeholder="#Jakarta, #Ekonomi, #Nataru"
+              placeholder="Contoh: #Nasional, #Ekonomi, #Jakarta"
               className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 px-3 py-2 text-xs text-neutral-900 dark:text-white focus:border-[#C81E1E] focus:outline-none"
             />
           </div>
@@ -405,35 +526,40 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => applyFormatSnippet('Poin penekanan redaksi: ')}
+                  title="Sisipkan penekanan"
+                  onClick={() => applyFormatSnippet('Poin utama: ')}
                   className="rounded p-1.5 text-neutral-600 dark:text-neutral-300 hover:bg-white dark:hover:bg-neutral-700 cursor-pointer"
                 >
                   <Bold className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => applyFormatSnippet('Keterangan tambahan narasumber...')}
+                  title="Sisipkan keterangan"
+                  onClick={() => applyFormatSnippet('Keterangan tambahan: ')}
                   className="rounded p-1.5 text-neutral-600 dark:text-neutral-300 hover:bg-white dark:hover:bg-neutral-700 cursor-pointer"
                 >
                   <Italic className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => applyFormatSnippet('Subjudul Bagian Baru')}
+                  title="Sisipkan subjudul"
+                  onClick={() => applyFormatSnippet('Subjudul Bagian: ')}
                   className="rounded p-1.5 text-neutral-600 dark:text-neutral-300 hover:bg-white dark:hover:bg-neutral-700 cursor-pointer"
                 >
                   <Heading2 className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => applyFormatSnippet('"Kutipan langsung narasumber resmi."')}
+                  title="Sisipkan kutipan"
+                  onClick={() => applyFormatSnippet('"Kutipan narasumber."')}
                   className="rounded p-1.5 text-neutral-600 dark:text-neutral-300 hover:bg-white dark:hover:bg-neutral-700 cursor-pointer"
                 >
                   <Quote className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => applyFormatSnippet('Poin data penting pertama.')}
+                  title="Sisipkan poin"
+                  onClick={() => applyFormatSnippet('- Poin data: ')}
                   className="rounded p-1.5 text-neutral-600 dark:text-neutral-300 hover:bg-white dark:hover:bg-neutral-700 cursor-pointer"
                 >
                   <List className="h-3.5 w-3.5" />
@@ -447,7 +573,7 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
                 setBody(e.target.value);
                 setFormErrors((prev) => ({ ...prev, body: '' }));
               }}
-              placeholder="Tulis isi artikel berita secara lengkap. Pisahkan antar paragraf dengan baris kosong..."
+              placeholder="Tulis isi artikel berita secara lengkap. Pisahkan antar paragraf dengan tombol Enter..."
               className={`w-full rounded-b-lg border bg-neutral-50 dark:bg-neutral-900 p-3.5 text-sm leading-relaxed text-neutral-900 dark:text-white focus:outline-none ${
                 formErrors.body
                   ? 'border-rose-500'
@@ -479,7 +605,7 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
               className="inline-flex items-center gap-1 rounded-md bg-orange-500/10 px-2.5 py-1 text-[11px] font-bold text-[#F97316] hover:bg-orange-500/20 transition-colors cursor-pointer"
             >
               <Sparkles className="h-3 w-3" />
-              <span>Isi Otomatis</span>
+              <span>Rangkum dari Naskah</span>
             </button>
           </div>
 
@@ -524,16 +650,18 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
             <p className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 mb-2">
               Pratinjau Slide Mode Swipe
             </p>
-            <div className="relative h-56 overflow-hidden rounded-xl bg-neutral-900 text-white">
-              <img
-                src={thumbnailUrl}
-                alt="Preview Swipe"
-                className="absolute inset-0 h-full w-full object-cover"
-              />
+            <div className="relative h-56 overflow-hidden rounded-xl bg-gradient-to-br from-[#8B1111] via-[#1E293B] to-[#0B0F19] text-white">
+              {thumbnailUrl && (
+                <img
+                  src={thumbnailUrl}
+                  alt="Preview Swipe"
+                  className="absolute inset-0 h-full w-full object-cover"
+                />
+              )}
               <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/60 to-black/20" />
               <div className="relative z-10 flex h-full flex-col justify-end p-4">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-orange-400">
-                  {category}
+                  {category || 'KATEGORI BERITA'}
                 </span>
                 <p className="mt-1 font-editorial text-base font-bold leading-snug line-clamp-2">
                   {title || 'Judul Berita...'}
