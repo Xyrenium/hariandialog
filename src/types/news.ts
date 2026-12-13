@@ -45,6 +45,7 @@ export interface Article {
   readTime: string;
   views: number;
   imageUrl: string | null;
+  imageUrls?: string[];
   imageCaption: string;
   visualTheme?: 'crimson' | 'charcoal' | 'amber' | 'slate';
   excerpt: string;

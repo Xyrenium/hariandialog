@@ -15,6 +15,9 @@ import {
   X,
   Image as ImageIcon,
   Link2,
+  Plus,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { Article, ArticleStatus, NewsCategory, UserRole } from '../../types/news';
 import { NEWS_CATEGORIES } from '../../data/editorialConfig';
@@ -28,11 +31,34 @@ interface ArticleEditorPanelProps {
   onSaveArticle: (
     payload: Omit<Article, 'id' | 'slug' | 'updatedAt' | 'views' | 'swipeOrder'>,
     editingId?: string,
-    thumbnailFile?: File | null
+    thumbnailFiles?: File | null | (File | null)[]
   ) => Promise<void>;
 }
 
+interface ThumbnailItem {
+  id: string;
+  previewUrl: string;
+  file?: File | null;
+  infoLabel?: string;
+}
+
 const MAX_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
+const MAX_THUMBNAILS = 4;
+
+function readFilePreview(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Gagal membaca file gambar.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+    reader.readAsDataURL(file);
+  });
+}
 
 export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
   userRole,
@@ -45,10 +71,8 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
   const [category, setCategory] = useState<NewsCategory | ''>('');
   const [author, setAuthor] = useState(defaultAuthor);
   const [tagsInput, setTagsInput] = useState('');
-  const [thumbnailUrl, setThumbnailUrl] = useState<string>('');
+  const [thumbnails, setThumbnails] = useState<ThumbnailItem[]>([]);
   const [imageUrlInput, setImageUrlInput] = useState<string>('');
-  const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
-  const [selectedFileInfo, setSelectedFileInfo] = useState<string>('');
   const [imageCaption, setImageCaption] = useState('');
   const [body, setBody] = useState('');
   const [swipeSummary, setSwipeSummary] = useState('');
@@ -62,10 +86,8 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
     setCategory('');
     setAuthor(defaultAuthor);
     setTagsInput('');
-    setThumbnailUrl('');
+    setThumbnails([]);
     setImageUrlInput('');
-    setThumbnailFile(null);
-    setSelectedFileInfo('');
     setImageCaption('');
     setBody('');
     setSwipeSummary('');
@@ -80,14 +102,26 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
       setCategory(editingArticle.category);
       setAuthor(editingArticle.author);
       setTagsInput(editingArticle.tags.join(', '));
-      setThumbnailUrl(editingArticle.imageUrl || '');
-      setImageUrlInput(
-        editingArticle.imageUrl && /^https?:\/\//i.test(editingArticle.imageUrl)
-          ? editingArticle.imageUrl
-          : ''
+
+      const existingImages = Array.from(
+        new Set(
+          [
+            ...(Array.isArray(editingArticle.imageUrls)
+              ? editingArticle.imageUrls
+              : []),
+            ...(editingArticle.imageUrl ? [editingArticle.imageUrl] : []),
+          ].filter(Boolean)
+        )
+      ).slice(0, MAX_THUMBNAILS);
+
+      setThumbnails(
+        existingImages.map((url, idx) => ({
+          id: `existing-${idx}-${Date.now()}`,
+          previewUrl: url,
+          file: null,
+        }))
       );
-      setThumbnailFile(null);
-      setSelectedFileInfo('');
+      setImageUrlInput('');
       setImageCaption(editingArticle.imageCaption);
       setBody(editingArticle.content.join('\n\n'));
       setSwipeSummary(editingArticle.swipeSummary);
@@ -101,69 +135,109 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
 
   const canDirectPublish = userRole === 'redaktur' || userRole === 'super_admin';
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setUploadError(null);
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    const remainingSlots = MAX_THUMBNAILS - thumbnails.length;
+    if (remainingSlots <= 0) {
+      setUploadError(
+        `Maksimal ${MAX_THUMBNAILS} gambar thumbnail per artikel. Hapus salah satu gambar terlebih dahulu.`
+      );
+      return;
+    }
 
     const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-    if (!allowedTypes.includes(file.type) && !file.type.startsWith('image/')) {
-      setUploadError('Format file harus berupa gambar (JPG, PNG, WebP, atau GIF).');
-      e.target.value = '';
-      return;
-    }
-
-    if (file.size > MAX_FILE_BYTES) {
-      setUploadError(
-        `Ukuran file terlalu besar (${(file.size / (1024 * 1024)).toFixed(
-          2
-        )} MB). Maksimal ukuran gambar adalah 2 MB.`
+    const filesToProcess = files.slice(0, remainingSlots);
+    const warnings: string[] = [];
+    if (files.length > remainingSlots) {
+      warnings.push(
+        `Hanya ${remainingSlots} gambar pertama yang ditambahkan (batas maksimal ${MAX_THUMBNAILS} thumbnail).`
       );
-      e.target.value = '';
-      return;
     }
 
-    setThumbnailFile(file);
-    setImageUrlInput('');
-    setSelectedFileInfo(
-      `${file.name} (${(file.size / 1024).toFixed(0)} KB)`
-    );
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setThumbnailUrl(reader.result);
+    const newItems: ThumbnailItem[] = [];
+    for (const file of filesToProcess) {
+      if (!allowedTypes.includes(file.type) && !file.type.startsWith('image/')) {
+        warnings.push(`"${file.name}" ditolak: format harus JPG, PNG, WebP, atau GIF.`);
+        continue;
       }
-    };
-    reader.onerror = () => {
-      setUploadError('Gagal membaca file gambar dari perangkat Anda.');
-    };
-    reader.readAsDataURL(file);
+      if (file.size > MAX_FILE_BYTES) {
+        warnings.push(
+          `"${file.name}" melebihi 2 MB (${(file.size / (1024 * 1024)).toFixed(2)} MB).`
+        );
+        continue;
+      }
+      try {
+        const previewUrl = await readFilePreview(file);
+        newItems.push({
+          id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          previewUrl,
+          file,
+          infoLabel: `${file.name} (${(file.size / 1024).toFixed(0)} KB)`,
+        });
+      } catch {
+        warnings.push(`Gagal membaca file "${file.name}".`);
+      }
+    }
+
+    if (newItems.length > 0) {
+      setThumbnails((prev) => [...prev, ...newItems].slice(0, MAX_THUMBNAILS));
+    }
+    if (warnings.length > 0) {
+      setUploadError(warnings.join(' '));
+    }
   };
 
-  const handleApplyExternalImageUrl = (val: string) => {
-    setImageUrlInput(val);
+  const handleAddExternalImageUrl = () => {
     setUploadError(null);
-    if (!val.trim()) {
-      if (!thumbnailFile) setThumbnailUrl('');
+    const raw = imageUrlInput.trim();
+    if (!raw) return;
+
+    if (thumbnails.length >= MAX_THUMBNAILS) {
+      setUploadError(`Maksimal ${MAX_THUMBNAILS} gambar thumbnail per artikel.`);
       return;
     }
-    const clean = sanitizeHttpUrl(val);
-    if (clean) {
-      setThumbnailFile(null);
-      setSelectedFileInfo('');
-      setThumbnailUrl(clean);
-    } else {
+
+    const clean = sanitizeHttpUrl(raw);
+    if (!clean) {
       setUploadError('URL gambar eksternal harus diawali http:// atau https://.');
+      return;
     }
+
+    if (thumbnails.some((t) => t.previewUrl === clean)) {
+      setUploadError('URL gambar ini sudah ditambahkan.');
+      return;
+    }
+
+    setThumbnails((prev) => [
+      ...prev,
+      {
+        id: `url-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        previewUrl: clean,
+        file: null,
+        infoLabel: 'URL Eksternal',
+      },
+    ]);
+    setImageUrlInput('');
   };
 
-  const clearThumbnail = () => {
-    setThumbnailUrl('');
-    setImageUrlInput('');
-    setThumbnailFile(null);
-    setSelectedFileInfo('');
+  const removeThumbnail = (id: string) => {
+    setThumbnails((prev) => prev.filter((item) => item.id !== id));
     setUploadError(null);
+  };
+
+  const moveThumbnail = (index: number, direction: 'left' | 'right') => {
+    setThumbnails((prev) => {
+      const targetIdx = direction === 'left' ? index - 1 : index + 1;
+      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const copy = [...prev];
+      const [moved] = copy.splice(index, 1);
+      copy.splice(targetIdx, 0, moved);
+      return copy;
+    });
   };
 
   const applyFormatSnippet = (snippet: string) => {
@@ -218,6 +292,23 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
 
     setSubmitError(null);
 
+    // Sertakan URL yang belum sempat diklik "Tambah URL" jika valid
+    let finalThumbnails = [...thumbnails];
+    const pendingUrl = imageUrlInput.trim() ? sanitizeHttpUrl(imageUrlInput) : '';
+    if (
+      pendingUrl &&
+      finalThumbnails.length < MAX_THUMBNAILS &&
+      !finalThumbnails.some((t) => t.previewUrl === pendingUrl)
+    ) {
+      finalThumbnails.push({
+        id: `url-${Date.now()}`,
+        previewUrl: pendingUrl,
+        file: null,
+      });
+    }
+    finalThumbnails = finalThumbnails.slice(0, MAX_THUMBNAILS);
+
+    // Tags bersifat opsional (boleh kosong)
     const tags = tagsInput
       .split(',')
       .map((t) => t.trim())
@@ -231,6 +322,12 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
 
     const wordsCount = body.trim().split(/\s+/).length;
     const readMinutes = Math.max(1, Math.ceil(wordsCount / 180));
+
+    const imageFilesPayload = finalThumbnails.map((item) => item.file ?? null);
+    const existingImageUrlsPayload = finalThumbnails.map((item) =>
+      item.file ? '' : item.previewUrl
+    );
+    const primaryPreview = finalThumbnails[0]?.previewUrl || null;
 
     setIsSubmitting(true);
     try {
@@ -253,7 +350,8 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
               ? 'Draft'
               : 'Menunggu Review',
           readTime: `${readMinutes} mnt baca`,
-          imageUrl: thumbnailUrl || null,
+          imageUrl: primaryPreview,
+          imageUrls: existingImageUrlsPayload,
           imageCaption: imageCaption.trim(),
           visualTheme: 'crimson',
           excerpt: swipeSummary.trim().slice(0, 200),
@@ -274,14 +372,14 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
               : 'Diterbitkan langsung oleh redaksi.',
           checklist: {
             fiveWOneH: paragraphs.length >= 1,
-            photoCleared: Boolean(thumbnailUrl),
+            photoCleared: finalThumbnails.length > 0,
             swipeLengthOk: swipeSummary.length > 0 && swipeSummary.length <= 280,
-            seoTagsReady: tags.length > 0,
+            seoTagsReady: true,
           },
           isBreaking: targetStatus === 'published',
         },
         editingArticle?.id,
-        thumbnailFile
+        imageFilesPayload
       );
 
       if (!editingArticle) {
@@ -299,6 +397,7 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
   };
 
   const charCount = swipeSummary.length;
+  const primaryThumb = thumbnails[0]?.previewUrl || '';
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
@@ -310,7 +409,7 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
               {editingArticle ? 'Edit Naskah Berita' : 'Tambah & Upload Artikel Baru'}
             </h2>
             <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              Seluruh kolom bertanda (*) wajib diisi. Data tersimpan langsung ke database/storage tanpa dummy.
+              Kolom bertanda (*) wajib diisi. Thumbnail &amp; Tags bersifat opsional.
             </p>
           </div>
           {editingArticle && (
@@ -417,55 +516,77 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
             </div>
           </div>
 
-          {/* Real Thumbnail Upload (File + External URL) */}
+          {/* Multi-Thumbnail Upload (Opsional, 0 - 4 gambar, Auto-Slide jika > 1) */}
           <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/40 p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-xs font-bold text-neutral-800 dark:text-neutral-200">
-                Gambar Thumbnail Berita (Opsional · Maks 2 MB)
+                Gambar Thumbnail / Galeri Berita (Opsional · Maks {MAX_THUMBNAILS} Foto)
               </label>
-              <span className="text-[11px] text-neutral-500">JPG / PNG / WebP / GIF</span>
+              <div className="flex items-center gap-2 text-[11px]">
+                {thumbnails.length > 1 && (
+                  <span className="rounded bg-orange-500/15 px-2 py-0.5 font-bold text-[#F97316]">
+                    Auto-Sliding Aktif
+                  </span>
+                )}
+                <span className="font-mono-tabular font-semibold text-neutral-500">
+                  {thumbnails.length} / {MAX_THUMBNAILS} foto
+                </span>
+              </div>
             </div>
 
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-              <label className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer shrink-0">
+              <label
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-xs font-semibold text-neutral-800 dark:text-neutral-200 transition-colors shrink-0 ${
+                  thumbnails.length >= MAX_THUMBNAILS
+                    ? 'opacity-50 cursor-not-allowed'
+                    : 'hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer'
+                }`}
+              >
                 <Upload className="h-3.5 w-3.5 text-[#C81E1E]" />
-                <span>{thumbnailFile ? 'Ganti File Gambar' : 'Upload File Gambar'}</span>
+                <span>Upload Foto (Maks 2MB)</span>
                 <input
                   type="file"
+                  multiple
+                  disabled={thumbnails.length >= MAX_THUMBNAILS}
                   accept="image/jpeg,image/png,image/webp,image/gif"
                   onChange={handleImageUpload}
                   className="hidden"
                 />
               </label>
 
-              <div className="relative flex-1">
-                <Link2 className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-neutral-400" />
-                <input
-                  type="url"
-                  value={imageUrlInput}
-                  onChange={(e) => handleApplyExternalImageUrl(e.target.value)}
-                  placeholder="Atau tempel URL gambar eksternal (https://...)"
-                  className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 pl-8 pr-3 py-2 text-xs text-neutral-800 dark:text-neutral-200 focus:border-[#C81E1E] focus:outline-none"
-                />
-              </div>
-
-              {thumbnailUrl && (
+              <div className="relative flex-1 flex items-center gap-1.5">
+                <div className="relative flex-1">
+                  <Link2 className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-neutral-400" />
+                  <input
+                    type="url"
+                    value={imageUrlInput}
+                    disabled={thumbnails.length >= MAX_THUMBNAILS}
+                    onChange={(e) => {
+                      setImageUrlInput(e.target.value);
+                      setUploadError(null);
+                      setFormErrors((prev) => ({ ...prev, image: '' }));
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddExternalImageUrl();
+                      }
+                    }}
+                    placeholder="Atau tempel URL gambar eksternal (https://...)"
+                    className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 pl-8 pr-3 py-2 text-xs text-neutral-800 dark:text-neutral-200 focus:border-[#C81E1E] focus:outline-none disabled:opacity-50"
+                  />
+                </div>
                 <button
                   type="button"
-                  onClick={clearThumbnail}
-                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-rose-500/30 px-2.5 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                  onClick={handleAddExternalImageUrl}
+                  disabled={!imageUrlInput.trim() || thumbnails.length >= MAX_THUMBNAILS}
+                  className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-2.5 py-2 text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 disabled:opacity-40 cursor-pointer shrink-0"
                 >
-                  <X className="h-3.5 w-3.5" />
-                  <span>Hapus</span>
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Tambah</span>
                 </button>
-              )}
+              </div>
             </div>
-
-            {selectedFileInfo && (
-              <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                File dipilih: {selectedFileInfo}
-              </p>
-            )}
 
             {(uploadError || formErrors.image) && (
               <div className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-700 dark:text-rose-300">
@@ -474,45 +595,88 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
-              <div className="overflow-hidden rounded-lg border border-neutral-200 dark:border-neutral-700 aspect-[16/9] bg-neutral-200/70 dark:bg-neutral-800 flex items-center justify-center">
-                {thumbnailUrl ? (
-                  <img
-                    src={thumbnailUrl}
-                    alt="Preview Thumbnail Berita"
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className="flex flex-col items-center gap-1.5 px-3 text-center text-neutral-500 dark:text-neutral-400">
-                    <ImageIcon className="h-6 w-6 opacity-60" />
-                    <span className="text-[11px]">Belum ada gambar dipilih</span>
+            {thumbnails.length > 0 ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {thumbnails.map((item, idx) => (
+                  <div
+                    key={item.id}
+                    className="group relative overflow-hidden rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-200 dark:bg-neutral-800"
+                  >
+                    <div className="aspect-[16/10] w-full overflow-hidden">
+                      <img
+                        src={item.previewUrl}
+                        alt={`Thumbnail ${idx + 1}`}
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-1 bg-white/95 dark:bg-neutral-900/95 px-2 py-1 text-[10px]">
+                      <span className="font-bold text-neutral-700 dark:text-neutral-200">
+                        {idx === 0 ? 'Utama' : `Slide #${idx + 1}`}
+                      </span>
+                      <div className="flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => moveThumbnail(idx, 'left')}
+                          disabled={idx === 0}
+                          aria-label="Geser Kiri"
+                          className="rounded p-0.5 text-neutral-500 hover:text-neutral-900 disabled:opacity-30 cursor-pointer"
+                        >
+                          <ChevronLeft className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveThumbnail(idx, 'right')}
+                          disabled={idx === thumbnails.length - 1}
+                          aria-label="Geser Kanan"
+                          className="rounded p-0.5 text-neutral-500 hover:text-neutral-900 disabled:opacity-30 cursor-pointer"
+                        >
+                          <ChevronRight className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeThumbnail(item.id)}
+                          aria-label="Hapus gambar"
+                          className="rounded p-0.5 text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                )}
+                ))}
               </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-400 mb-1">
-                  Keterangan / Caption Foto
-                </label>
-                <textarea
-                  rows={3}
-                  value={imageCaption}
-                  onChange={(e) => setImageCaption(e.target.value)}
-                  placeholder="Tulis keterangan foto dan kredit fotografer..."
-                  className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-2 text-xs text-neutral-800 dark:text-neutral-200 focus:border-[#C81E1E] focus:outline-none"
-                />
+            ) : (
+              <div className="flex items-center gap-2.5 rounded-lg border border-dashed border-neutral-300 dark:border-neutral-700 bg-white/60 dark:bg-neutral-900/40 px-3 py-3 text-xs text-neutral-500 dark:text-neutral-400">
+                <ImageIcon className="h-4 w-4 shrink-0 opacity-60" />
+                <span>
+                  Belum ada foto dipilih — thumbnail tidak wajib, Anda bisa langsung menerbitkan atau menambahkan hingga 4 foto (otomatis tampil sliding di artikel).
+                </span>
               </div>
+            )}
+
+            <div>
+              <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-400 mb-1">
+                Keterangan / Caption Foto (Opsional)
+              </label>
+              <input
+                type="text"
+                value={imageCaption}
+                onChange={(e) => setImageCaption(e.target.value)}
+                placeholder="Tulis keterangan foto atau kredit fotografer jika diperlukan..."
+                className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-xs text-neutral-800 dark:text-neutral-200 focus:border-[#C81E1E] focus:outline-none"
+              />
             </div>
           </div>
 
           <div>
             <label className="block text-xs font-bold text-neutral-800 dark:text-neutral-200 mb-1.5">
-              Tags / Topik (pisahkan dengan koma)
+              Tags / Topik (Opsional — boleh dikosongkan, pisahkan dengan koma)
             </label>
             <input
               type="text"
               value={tagsInput}
               onChange={(e) => setTagsInput(e.target.value)}
-              placeholder="Contoh: #Nasional, #Ekonomi, #Jakarta"
+              placeholder="Opsional, contoh: #Nasional, #Ekonomi"
               className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 px-3 py-2 text-xs text-neutral-900 dark:text-white focus:border-[#C81E1E] focus:outline-none"
             />
           </div>
@@ -651,9 +815,9 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
               Pratinjau Slide Mode Swipe
             </p>
             <div className="relative h-56 overflow-hidden rounded-xl bg-gradient-to-br from-[#8B1111] via-[#1E293B] to-[#0B0F19] text-white">
-              {thumbnailUrl && (
+              {primaryThumb && (
                 <img
-                  src={thumbnailUrl}
+                  src={primaryThumb}
                   alt="Preview Swipe"
                   className="absolute inset-0 h-full w-full object-cover"
                 />

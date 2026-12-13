@@ -288,12 +288,12 @@ export default function App() {
   const handleSaveArticle = async (
     payload: Omit<Article, 'id' | 'slug' | 'updatedAt' | 'views' | 'swipeOrder'>,
     editingId?: string,
-    thumbnailFile?: File | null
+    thumbnailFiles?: File | null | (File | null)[]
   ) => {
     try {
       if (editingId) {
         const { articles: next, syncedToSupabase } =
-          await cmsService.updateArticleAsync(editingId, payload, thumbnailFile);
+          await cmsService.updateArticleAsync(editingId, payload, thumbnailFiles);
         setArticles(next);
         showToast(
           syncedToSupabase
@@ -302,7 +302,7 @@ export default function App() {
         );
       } else {
         const { articles: next, syncedToSupabase } =
-          await cmsService.createArticleAsync(payload, thumbnailFile);
+          await cmsService.createArticleAsync(payload, thumbnailFiles);
         setArticles(next);
         const suffix = syncedToSupabase ? ' (Tersinkron ke Supabase)' : '';
         showToast(

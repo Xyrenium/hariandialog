@@ -82,6 +82,7 @@ create table if not exists public.articles (
   read_time text not null default '1 mnt baca',
   views integer not null default 0,
   image_url text,
+  image_urls jsonb not null default '[]'::jsonb,
   image_caption text not null default '',
   visual_theme text not null default 'crimson',
   excerpt text not null default '',
@@ -109,6 +110,7 @@ alter table public.articles add column if not exists author_role text not null d
 alter table public.articles add column if not exists read_time text not null default '1 mnt baca';
 alter table public.articles add column if not exists views integer not null default 0;
 alter table public.articles add column if not exists image_url text;
+alter table public.articles add column if not exists image_urls jsonb not null default '[]'::jsonb;
 alter table public.articles add column if not exists image_caption text not null default '';
 alter table public.articles add column if not exists visual_theme text not null default 'crimson';
 alter table public.articles add column if not exists excerpt text not null default '';
@@ -126,6 +128,16 @@ alter table public.articles add column if not exists published_at timestamptz;
 alter table public.articles add column if not exists scheduled_at timestamptz;
 alter table public.articles add column if not exists updated_at timestamptz not null default now();
 alter table public.articles add column if not exists created_at timestamptz not null default now();
+
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'articles' and column_name = 'thumbnail_url'
+  ) then
+    alter table public.articles alter column thumbnail_url drop not null;
+  end if;
+end $$;
 
 create index if not exists idx_articles_status_published on public.articles (status, published_at desc);
 create index if not exists idx_articles_slug on public.articles (slug);

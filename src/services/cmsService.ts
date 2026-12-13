@@ -221,13 +221,29 @@ function mapRowToArticle(row: SupabaseRow): Article {
   const checklistRaw =
     (row.checklist as Partial<ArticleChecklist> | undefined) || {};
 
+  const rawImage =
+    row.image_url ?? row.imageUrl ?? row.thumbnail_url ?? row.thumbnailUrl;
+  const rawImageUrls = normalizeStringArray(row.image_urls ?? row.imageUrls, []);
+  const combinedImages = Array.from(
+    new Set(
+      [
+        ...(typeof rawImage === 'string' && rawImage.trim() ? [rawImage.trim()] : []),
+        ...rawImageUrls,
+      ].filter(Boolean)
+    )
+  ).slice(0, 4);
+  const resolvedContent =
+    contentArr.length > 0
+      ? contentArr
+      : normalizeStringArray(row.body, []);
+
   return {
     id: String(row.id ?? ''),
     slug: String(row.slug ?? slugifyTitle(String(row.title ?? ''))),
     title: String(row.title ?? ''),
     category: normalizeCategory(row.category),
     status,
-    author: String(row.author ?? ''),
+    author: String(row.author ?? row.author_name ?? ''),
     authorRole: String(row.author_role ?? row.authorRole ?? 'Redaksi'),
     publishedAt: formatPublishedLabel(row.published_at ?? row.publishedAt, status),
     updatedAt: String(row.updated_at ?? row.updatedAt ?? new Date().toISOString()),
@@ -237,11 +253,8 @@ function mapRowToArticle(row: SupabaseRow): Article {
         : undefined,
     readTime: String(row.read_time ?? row.readTime ?? '1 mnt baca'),
     views: Number(row.views ?? 0),
-    imageUrl:
-      typeof (row.image_url ?? row.imageUrl) === 'string' &&
-      String(row.image_url ?? row.imageUrl).trim()
-        ? String(row.image_url ?? row.imageUrl)
-        : null,
+    imageUrl: combinedImages[0] ?? null,
+    imageUrls: combinedImages,
     imageCaption: String(row.image_caption ?? row.imageCaption ?? ''),
     visualTheme:
       row.visual_theme === 'charcoal' ||
@@ -252,13 +265,18 @@ function mapRowToArticle(row: SupabaseRow): Article {
         : 'crimson',
     excerpt: String(
       row.excerpt ??
-        (typeof row.swipe_summary === 'string' ? row.swipe_summary : contentArr[0] || '')
+        row.summary ??
+        (typeof row.swipe_summary === 'string'
+          ? row.swipe_summary
+          : resolvedContent[0] || '')
     ),
     swipePoints,
-    swipeSummary: String(row.swipe_summary ?? row.swipeSummary ?? ''),
+    swipeSummary: String(
+      row.swipe_summary ?? row.swipeSummary ?? row.summary ?? ''
+    ),
     swipeOrder: Number(row.swipe_order ?? row.swipeOrder ?? 99),
     swipeActive: Boolean(row.swipe_active ?? row.swipeActive ?? true),
-    content: contentArr,
+    content: resolvedContent,
     tags,
     editorNote:
       typeof (row.editor_notes ?? row.editor_note ?? row.editorNote) === 'string'
@@ -289,7 +307,21 @@ function mapArticleToSupabasePayload(
   if (article.authorRole !== undefined) payload.author_role = article.authorRole;
   if (article.readTime !== undefined) payload.read_time = article.readTime;
   if (article.views !== undefined) payload.views = article.views;
-  if (article.imageUrl !== undefined) payload.image_url = article.imageUrl;
+  if (article.imageUrl !== undefined || article.imageUrls !== undefined) {
+    const normalizedUrls = Array.from(
+      new Set(
+        [
+          ...(Array.isArray(article.imageUrls) ? article.imageUrls : []),
+          ...(article.imageUrl ? [article.imageUrl] : []),
+        ]
+          .map((u) => String(u).trim())
+          .filter(Boolean)
+      )
+    ).slice(0, 4);
+    payload.image_urls = normalizedUrls;
+    payload.image_url = normalizedUrls[0] ?? null;
+    payload.thumbnail_url = normalizedUrls[0] ?? '';
+  }
   if (article.imageCaption !== undefined) payload.image_caption = article.imageCaption;
   if (article.visualTheme !== undefined) payload.visual_theme = article.visualTheme;
   if (article.excerpt !== undefined) payload.excerpt = article.excerpt;
@@ -326,7 +358,8 @@ function mapArticleToSupabasePayload(
 }
 
 /**
- * Menjalankan insert/update artikel dengan toleransi apabila tabel Supabase belum memiliki beberapa kolom opsional.
+ * Menjalankan insert/update artikel dengan toleransi perbedaan skema tabel Supabase lama
+ * (kolom opsional tidak ada / PGRST204, kolom legacy NOT NULL / 23502, atau tipe text / 22P02).
  */
 async function mutateArticleWithSchemaFallback(
   mode: 'insert' | 'update',
@@ -341,18 +374,21 @@ async function mutateArticleWithSchemaFallback(
   const workingPayload: Record<string, unknown> = { ...initialPayload };
   const coreColumns = new Set(['title', 'slug', 'status', 'content', 'author']);
 
-  for (let attempt = 0; attempt < 15; attempt++) {
-    const query =
+  for (let attempt = 0; attempt < 25; attempt++) {
+    const result: {
+      data: unknown;
+      error: { message?: string; code?: string; details?: string } | null;
+    } =
       mode === 'insert'
-        ? client.from('articles').insert(workingPayload).select('*').single()
-        : client
+        ? await client.from('articles').insert(workingPayload).select('*').single()
+        : await client
             .from('articles')
             .update(workingPayload)
             .eq('id', articleId!)
             .select('*')
             .maybeSingle();
 
-    const { data, error } = await query;
+    const { data, error } = result;
 
     if (!error) {
       if (data) return data as SupabaseRow;
@@ -360,16 +396,51 @@ async function mutateArticleWithSchemaFallback(
       throw new Error('Respons Supabase kosong setelah menyimpan artikel.');
     }
 
-    const missingCol = extractMissingColumnName(error.message || '');
+    const errMsg: string = error.message || '';
+    const missingCol = extractMissingColumnName(errMsg);
     if (missingCol && missingCol in workingPayload && !coreColumns.has(missingCol)) {
       delete workingPayload[missingCol];
       continue;
     }
 
+    // Tangani kolom NOT NULL legacy (misal thumbnail_url, summary, body, author_name, published_at)
+    const notNullMatch: RegExpMatchArray | null = errMsg.match(
+      /null value in column "([^"]+)"/i
+    );
+    if ((error.code === '23502' || notNullMatch) && notNullMatch?.[1]) {
+      const col = notNullMatch[1];
+      if (workingPayload[col] === undefined || workingPayload[col] === null) {
+        if (col === 'thumbnail_url') {
+          workingPayload[col] = workingPayload.image_url || '';
+        } else if (col === 'image_url') {
+          workingPayload[col] = workingPayload.thumbnail_url || '';
+        } else if (col === 'summary' || col === 'description' || col === 'excerpt') {
+          workingPayload[col] =
+            workingPayload.swipe_summary ||
+            workingPayload.excerpt ||
+            workingPayload.title ||
+            '';
+        } else if (col === 'body') {
+          workingPayload[col] = Array.isArray(workingPayload.content)
+            ? (workingPayload.content as string[]).join('\n\n')
+            : String(workingPayload.content || '');
+        } else if (col === 'author_name') {
+          workingPayload[col] = workingPayload.author || 'Redaksi';
+        } else if (col === 'published') {
+          workingPayload[col] = workingPayload.status === 'published';
+        } else if (col === 'published_at') {
+          workingPayload[col] = new Date().toISOString();
+        } else {
+          workingPayload[col] = '';
+        }
+        continue;
+      }
+    }
+
     // Jika kolom content/tags/swipe_points bertipe text di tabel Supabase lama
     if (
       (error.code === '22P02' || /malformed array|invalid input syntax/i.test(error.message || '')) &&
-      attempt < 3
+      attempt < 20
     ) {
       if (Array.isArray(workingPayload.content)) {
         workingPayload.content = (workingPayload.content as string[]).join('\n\n');
@@ -990,7 +1061,7 @@ export const cmsService = {
 
   async createArticleAsync(
     payload: Omit<Article, 'id' | 'slug' | 'updatedAt' | 'views' | 'swipeOrder'>,
-    thumbnailFile?: File | null
+    thumbnailFiles?: File | null | (File | null)[]
   ): Promise<{ articles: Article[]; syncedToSupabase: boolean }> {
     await initSupabaseRuntime();
     if (!payload.title.trim()) {
@@ -1000,15 +1071,16 @@ export const cmsService = {
       throw new Error('Isi naskah artikel wajib diisi.');
     }
 
-    let resolvedImageUrl = payload.imageUrl;
-    if (thumbnailFile) {
-      const uploaded = await uploadNewsImage(thumbnailFile, 'articles');
-      resolvedImageUrl = uploaded.url;
-    }
+    const resolvedMedia = await resolveThumbnailMedia(
+      payload.imageUrl,
+      payload.imageUrls,
+      thumbnailFiles
+    );
 
     const enrichedPayload = {
       ...payload,
-      imageUrl: resolvedImageUrl,
+      imageUrl: resolvedMedia.imageUrl,
+      imageUrls: resolvedMedia.imageUrls,
     };
 
     const current = this.getAllArticles();
@@ -1056,13 +1128,29 @@ export const cmsService = {
   async updateArticleAsync(
     id: string,
     patch: Partial<Article>,
-    thumbnailFile?: File | null
+    thumbnailFiles?: File | null | (File | null)[]
   ): Promise<{ articles: Article[]; syncedToSupabase: boolean }> {
     await initSupabaseRuntime();
     let resolvedPatch = { ...patch };
-    if (thumbnailFile) {
-      const uploaded = await uploadNewsImage(thumbnailFile, 'articles');
-      resolvedPatch = { ...resolvedPatch, imageUrl: uploaded.url };
+    const hasFileUpdates = Array.isArray(thumbnailFiles)
+      ? thumbnailFiles.some(Boolean)
+      : Boolean(thumbnailFiles);
+
+    if (
+      hasFileUpdates ||
+      patch.imageUrls !== undefined ||
+      patch.imageUrl !== undefined
+    ) {
+      const resolvedMedia = await resolveThumbnailMedia(
+        patch.imageUrl ?? null,
+        patch.imageUrls,
+        thumbnailFiles
+      );
+      resolvedPatch = {
+        ...resolvedPatch,
+        imageUrl: resolvedMedia.imageUrl,
+        imageUrls: resolvedMedia.imageUrls,
+      };
     }
 
     const current = this.getAllArticles();
@@ -1434,4 +1522,58 @@ function buildStructuredHashtags(category: string, existingTags?: string[]): str
   const base = existingTags && existingTags.length > 0 ? [...existingTags] : [];
   const catTag = category ? `#${category.replace(/[^a-zA-Z0-9]/g, '')}` : '';
   return Array.from(new Set([...base, catTag, '#HarianDialog'].filter(Boolean))).slice(0, 7);
+}
+
+async function resolveThumbnailMedia(
+  fallbackImageUrl: string | null | undefined,
+  existingImageUrls: string[] | undefined,
+  thumbnailFiles?: File | null | (File | null)[]
+): Promise<{ imageUrl: string | null; imageUrls: string[] }> {
+  if (Array.isArray(thumbnailFiles)) {
+    const slotCount = Math.min(
+      4,
+      Math.max(existingImageUrls?.length || 0, thumbnailFiles.length)
+    );
+    const resolvedSlots = await Promise.all(
+      Array.from({ length: slotCount }, async (_unused, idx) => {
+        const file = thumbnailFiles[idx];
+        if (file) {
+          const uploaded = await uploadNewsImage(file, 'articles');
+          return uploaded.url;
+        }
+        const existing = existingImageUrls?.[idx];
+        return typeof existing === 'string' && existing.trim() ? existing.trim() : '';
+      })
+    );
+    const cleaned = Array.from(new Set(resolvedSlots.filter(Boolean))).slice(0, 4);
+    return {
+      imageUrl: cleaned[0] ?? null,
+      imageUrls: cleaned,
+    };
+  }
+
+  const baseList = Array.from(
+    new Set(
+      [
+        ...(Array.isArray(existingImageUrls) ? existingImageUrls : []),
+        ...(fallbackImageUrl ? [fallbackImageUrl] : []),
+      ]
+        .map((u) => String(u).trim())
+        .filter(Boolean)
+    )
+  ).slice(0, 4);
+
+  if (thumbnailFiles) {
+    const uploaded = await uploadNewsImage(thumbnailFiles, 'articles');
+    const merged = Array.from(new Set([uploaded.url, ...baseList])).slice(0, 4);
+    return {
+      imageUrl: merged[0] ?? null,
+      imageUrls: merged,
+    };
+  }
+
+  return {
+    imageUrl: baseList[0] ?? null,
+    imageUrls: baseList,
+  };
 }

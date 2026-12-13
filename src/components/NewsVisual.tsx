@@ -1,12 +1,16 @@
-import React, { useState } from 'react';
-import { Newspaper } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, Newspaper } from 'lucide-react';
 import { Article } from '../types/news';
 
 interface NewsVisualProps {
-  article: Pick<Article, 'title' | 'category' | 'imageUrl' | 'visualTheme'>;
+  article: Pick<
+    Article,
+    'title' | 'category' | 'imageUrl' | 'imageUrls' | 'visualTheme'
+  >;
   className?: string;
   aspectClass?: string;
   compact?: boolean;
+  autoSlide?: boolean;
 }
 
 export const NewsVisual: React.FC<NewsVisualProps> = ({
@@ -14,19 +18,128 @@ export const NewsVisual: React.FC<NewsVisualProps> = ({
   className = '',
   aspectClass = 'aspect-[4/3]',
   compact = false,
+  autoSlide = false,
 }) => {
-  const [imgFailed, setImgFailed] = useState(false);
+  const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [isPaused, setIsPaused] = useState(false);
 
-  if (article.imageUrl && !imgFailed) {
+  const slides = useMemo(() => {
+    const raw = [
+      ...(Array.isArray(article.imageUrls) ? article.imageUrls : []),
+      ...(article.imageUrl ? [article.imageUrl] : []),
+    ]
+      .map((u) => String(u).trim())
+      .filter(Boolean);
+    return Array.from(new Set(raw))
+      .filter((u) => !failedUrls[u])
+      .slice(0, 4);
+  }, [article.imageUrl, article.imageUrls, failedUrls]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [article.title, slides.length]);
+
+  useEffect(() => {
+    if (!autoSlide || slides.length <= 1 || isPaused) return;
+    const timer = window.setInterval(() => {
+      setActiveIndex((prev) => (prev + 1) % slides.length);
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [autoSlide, slides.length, isPaused]);
+
+  if (slides.length > 0) {
+    const showCarousel = autoSlide && slides.length > 1;
+
+    if (!showCarousel) {
+      return (
+        <div
+          className={`relative overflow-hidden bg-neutral-200 dark:bg-neutral-800 ${aspectClass} ${className}`}
+        >
+          <img
+            src={slides[0]}
+            alt={article.title}
+            referrerPolicy="no-referrer"
+            onError={() =>
+              setFailedUrls((prev) => ({ ...prev, [slides[0]]: true }))
+            }
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+          />
+          {slides.length > 1 && (
+            <span className="absolute right-2 bottom-2 rounded-md bg-black/70 px-2 py-0.5 font-mono-tabular text-[10px] font-bold text-white backdrop-blur-xs">
+              1/{slides.length} Foto
+            </span>
+          )}
+        </div>
+      );
+    }
+
+    const safeIdx = activeIndex % slides.length;
+
     return (
-      <div className={`relative overflow-hidden bg-neutral-200 dark:bg-neutral-800 ${aspectClass} ${className}`}>
-        <img
-          src={article.imageUrl}
-          alt={article.title}
-          referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
-          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-        />
+      <div
+        className={`group/carousel relative overflow-hidden bg-neutral-200 dark:bg-neutral-800 ${aspectClass} ${className}`}
+        onMouseEnter={() => setIsPaused(true)}
+        onMouseLeave={() => setIsPaused(false)}
+      >
+        <div
+          className="flex h-full w-full transition-transform duration-500 ease-out"
+          style={{ transform: `translateX(-${safeIdx * 100}%)` }}
+        >
+          {slides.map((src, idx) => (
+            <div key={src} className="h-full w-full shrink-0">
+              <img
+                src={src}
+                alt={`${article.title} — Foto ${idx + 1}`}
+                referrerPolicy="no-referrer"
+                onError={() =>
+                  setFailedUrls((prev) => ({ ...prev, [src]: true }))
+                }
+                className="h-full w-full object-cover"
+              />
+            </div>
+          ))}
+        </div>
+
+        {/* Slide counter */}
+        <span className="absolute right-3 top-3 z-10 rounded-full bg-black/65 px-2.5 py-0.5 font-mono-tabular text-[11px] font-bold text-white backdrop-blur-xs">
+          {safeIdx + 1} / {slides.length}
+        </span>
+
+        {/* Prev / Next arrows */}
+        <button
+          type="button"
+          aria-label="Foto sebelumnya"
+          onClick={() =>
+            setActiveIndex((prev) => (prev - 1 + slides.length) % slides.length)
+          }
+          className="absolute left-3 top-1/2 z-10 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white opacity-80 transition hover:bg-black/80 hover:opacity-100 cursor-pointer"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          aria-label="Foto berikutnya"
+          onClick={() => setActiveIndex((prev) => (prev + 1) % slides.length)}
+          className="absolute right-3 top-1/2 z-10 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white opacity-80 transition hover:bg-black/80 hover:opacity-100 cursor-pointer"
+        >
+          <ChevronRight className="h-4 w-4" />
+        </button>
+
+        {/* Dot indicators */}
+        <div className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 flex items-center gap-1.5 rounded-full bg-black/45 px-2.5 py-1 backdrop-blur-xs">
+          {slides.map((src, idx) => (
+            <button
+              key={src}
+              type="button"
+              aria-label={`Lihat foto ${idx + 1}`}
+              onClick={() => setActiveIndex(idx)}
+              className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                idx === safeIdx ? 'w-5 bg-white' : 'w-1.5 bg-white/55 hover:bg-white/80'
+              }`}
+            />
+          ))}
+        </div>
       </div>
     );
   }

@@ -54,7 +54,7 @@ interface AdminDashboardViewProps {
   onSaveArticle: (
     payload: Omit<Article, 'id' | 'slug' | 'updatedAt' | 'views' | 'swipeOrder'>,
     editingId?: string,
-    thumbnailFile?: File | null
+    thumbnailFiles?: File | null | (File | null)[]
   ) => Promise<void>;
   onDeleteArticle: (id: string) => Promise<void>;
   onReorderSwipe: (id: string, direction: 'up' | 'down') => Promise<void>;

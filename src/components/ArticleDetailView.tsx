@@ -257,13 +257,23 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
                 </div>
               </div>
 
-              {/* Main Photo + Caption */}
-              <figure className="mt-6">
-                <NewsVisual article={resolvedArticle} aspectClass="aspect-[16/9]" className="rounded-xl" />
-                <figcaption className="mt-2.5 text-xs italic text-neutral-500 dark:text-neutral-400">
-                  {resolvedArticle.imageCaption}
-                </figcaption>
-              </figure>
+              {/* Main Photo / Auto-Sliding Gallery (hanya tampil jika artikel memiliki foto) */}
+              {(resolvedArticle.imageUrl ||
+                (resolvedArticle.imageUrls && resolvedArticle.imageUrls.length > 0)) && (
+                <figure className="mt-6">
+                  <NewsVisual
+                    article={resolvedArticle}
+                    aspectClass="aspect-[16/9]"
+                    className="rounded-xl"
+                    autoSlide
+                  />
+                  {resolvedArticle.imageCaption && (
+                    <figcaption className="mt-2.5 text-xs italic text-neutral-500 dark:text-neutral-400">
+                      {resolvedArticle.imageCaption}
+                    </figcaption>
+                  )}
+                </figure>
+              )}
 
               {/* Editorial Summary Box */}
               <div className="mt-6 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/60 p-4 sm:p-5">
@@ -340,16 +350,20 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
                 ))}
               </div>
 
-              {/* Tags + Bottom Swipe CTA */}
+              {/* Tags (Opsional) + Bottom Swipe CTA */}
               <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-neutral-200 dark:border-neutral-800 pt-5">
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="font-bold text-neutral-700 dark:text-neutral-300">Topik:</span>
-                  {resolvedArticle.tags.map((t) => (
-                    <span key={t} className="font-semibold text-[#C81E1E] dark:text-orange-400">
-                      {t}
-                    </span>
-                  ))}
-                </div>
+                {resolvedArticle.tags.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="font-bold text-neutral-700 dark:text-neutral-300">Topik:</span>
+                    {resolvedArticle.tags.map((t) => (
+                      <span key={t} className="font-semibold text-[#C81E1E] dark:text-orange-400">
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <div />
+                )}
                 <button
                   onClick={() => onOpenSwipe(resolvedArticle.id)}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#111827] dark:bg-[#C81E1E] px-4 py-2 text-xs font-bold text-white hover:opacity-90 transition-opacity cursor-pointer"
