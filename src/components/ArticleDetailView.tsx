@@ -96,7 +96,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
     };
   }, []);
 
-  const articleUrl = `${window.location.origin}/?artikel=${encodeURIComponent(resolvedArticle.slug)}`;
+  const articleUrl = `${window.location.origin}/artikel/${encodeURIComponent(resolvedArticle.slug)}`;
 
   // SEO-Ready dynamic page title, description & OpenGraph tags
   useEffect(() => {

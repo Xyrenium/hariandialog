@@ -20,20 +20,28 @@
       ]
     }
   ],
+  "redirects": [
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "query",
+          "key": "artikel",
+          "value": "(?<slug>.+)"
+        }
+      ],
+      "destination": "/artikel/:slug",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/(.*)",
       "destination": "/api/$1"
     },
     {
-      "source": "/",
-      "has": [
-        {
-          "type": "query",
-          "key": "artikel"
-        }
-      ],
-      "destination": "/api/og"
+      "source": "/artikel/:slug",
+      "destination": "/api/og?artikel=:slug"
     },
     {
       "source": "/((?!api/|assets/|logo/|favicon\\.ico|robots\\.txt|index\\.html$).*)",

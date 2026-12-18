@@ -42,6 +42,20 @@ function isAdminRoutePath(pathname: string = window.location.pathname): boolean 
   return pathname.toLowerCase().replace(/\/+$/, '') === '/admindialog';
 }
 
+function getArticleSlugFromLocation(): string | null {
+  const pathMatch = window.location.pathname.match(/^\/artikel\/([^/?#]+)/i);
+  if (pathMatch?.[1]) {
+    try {
+      return decodeURIComponent(pathMatch[1]).trim() || null;
+    } catch {
+      return pathMatch[1].trim() || null;
+    }
+  }
+  const params = new URLSearchParams(window.location.search);
+  const querySlug = params.get('artikel');
+  return querySlug ? querySlug.trim() : null;
+}
+
 export default function App() {
   const [activeView, setActiveView] = useState<ViewMode>(() =>
     isAdminRoutePath() ? 'admin' : 'frontpage'
@@ -193,7 +207,7 @@ export default function App() {
     };
   }, []);
 
-  // Support deep-linking via ?artikel=slug and /admindialog route
+  // Support deep-linking via /artikel/:slug, ?artikel=slug, and /admindialog route
   useEffect(() => {
     const handlePopState = () => {
       if (isAdminRoutePath()) {
@@ -205,8 +219,7 @@ export default function App() {
       }
 
       setLoginModalOpen(false);
-      const nextParams = new URLSearchParams(window.location.search);
-      const nextSlug = nextParams.get('artikel');
+      const nextSlug = getArticleSlugFromLocation();
       if (nextSlug) {
         cmsService.fetchArticleBySlug(nextSlug).then((found) => {
           if (found && found.status === 'published') {
@@ -223,8 +236,7 @@ export default function App() {
     };
     window.addEventListener('popstate', handlePopState);
 
-    const params = new URLSearchParams(window.location.search);
-    const slug = params.get('artikel');
+    const slug = getArticleSlugFromLocation();
     if (slug && !isAdminRoutePath()) {
       cmsService.fetchArticleBySlug(slug).then((found) => {
         if (found && found.status === 'published') {
@@ -273,7 +285,11 @@ export default function App() {
     articles[0];
 
   const navigateToPortal = (category: NewsCategory | 'SEMUA' = 'SEMUA') => {
-    if (isAdminRoutePath() || window.location.search.includes('artikel=')) {
+    if (
+      isAdminRoutePath() ||
+      window.location.search.includes('artikel=') ||
+      /^\/artikel\//i.test(window.location.pathname)
+    ) {
       window.history.pushState(null, '', '/');
     }
     setLoginModalOpen(false);
@@ -288,7 +304,7 @@ export default function App() {
       prev.some((a) => a.id === article.id) ? prev : [article, ...prev]
     );
     if (!isAdminRoutePath()) {
-      const targetUrl = `/?artikel=${encodeURIComponent(article.slug)}`;
+      const targetUrl = `/artikel/${encodeURIComponent(article.slug)}`;
       if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
         window.history.pushState(null, '', targetUrl);
       }
@@ -324,10 +340,10 @@ export default function App() {
 
   const handleShareArticle = async (title: string, slug?: string) => {
     const shareUrl = slug
-      ? `${window.location.origin}/?artikel=${encodeURIComponent(slug)}`
+      ? `${window.location.origin}/artikel/${encodeURIComponent(slug)}`
       : window.location.href;
     try {
-      await navigator.clipboard.writeText(`${title} — ${shareUrl}`);
+      await navigator.clipboard.writeText(`${title}\n\n${shareUrl}`);
     } catch {
       // Clipboard fallback
     }

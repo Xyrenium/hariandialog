@@ -5,7 +5,7 @@ import net from 'node:net';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
-import { buildOgMetadata, injectOgMetaIntoHtml } from './api/_ogHelper.ts';
+import { buildOgMetadata, extractSlugFromPath, injectOgMetaIntoHtml } from './api/og.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -513,6 +513,7 @@ Ketentuan:
         !req.path.startsWith('/node_modules/') &&
         !/\.[a-z0-9]{2,6}$/i.test(req.path) &&
         (typeof req.query.artikel === 'string' ||
+          /^\/artikel\/[^/]+/i.test(req.path) ||
           accept.includes('text/html') ||
           /WhatsApp|facebookexternalhit|TelegramBot|Twitterbot|LinkedInBot|Slackbot|Discordbot/i.test(
             ua
@@ -527,7 +528,8 @@ Ketentuan:
         const rawTemplate = fs.readFileSync(indexPath, 'utf8');
         const transformed = await vite.transformIndexHtml(req.originalUrl, rawTemplate);
         const artikelSlug =
-          typeof req.query.artikel === 'string' ? req.query.artikel : '';
+          (typeof req.query.artikel === 'string' ? req.query.artikel : '') ||
+          extractSlugFromPath(req.path);
         const meta = await buildOgMetadata(
           resolveServerOrigin(req),
           artikelSlug,
@@ -549,7 +551,8 @@ Ketentuan:
       try {
         const rawHtml = fs.readFileSync(distIndexPath, 'utf8');
         const artikelSlug =
-          typeof req.query.artikel === 'string' ? req.query.artikel : '';
+          (typeof req.query.artikel === 'string' ? req.query.artikel : '') ||
+          extractSlugFromPath(req.path);
         const meta = await buildOgMetadata(
           resolveServerOrigin(req),
           artikelSlug,
