@@ -41,7 +41,7 @@ interface SwipeNewsViewProps {
   initialArticleId?: string | null;
   onClose: () => void;
   onReadFullArticle: (article: Article) => void;
-  onShare: (title: string) => void;
+  onShare: (title: string, slug?: string) => void;
 }
 
 type SwipeSlide =
@@ -735,7 +735,9 @@ export const SwipeNewsView: React.FC<SwipeNewsViewProps> = ({
                           <span>Baca Artikel Lengkap</span>
                         </button>
                         <button
-                          onClick={() => onShare(currentSlide.article.title)}
+                          onClick={() =>
+                            onShare(currentSlide.article.title, currentSlide.article.slug)
+                          }
                           aria-label="Bagikan Berita"
                           className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white hover:bg-white/20 transition-colors cursor-pointer"
                         >

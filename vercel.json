@@ -26,7 +26,28 @@
       "destination": "/api/$1"
     },
     {
-      "source": "/((?!api/|assets/|logo/|favicon\\.ico|robots\\.txt).*)",
+      "source": "/",
+      "has": [
+        {
+          "type": "query",
+          "key": "artikel"
+        }
+      ],
+      "destination": "/api/og"
+    },
+    {
+      "source": "/((?!api/|assets/|logo/|favicon\\.ico|robots\\.txt|index\\.html$).*)",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(WhatsApp|facebookexternalhit|Facebot|TelegramBot|Twitterbot|LinkedInBot|Slackbot|Discordbot).*"
+        }
+      ],
+      "destination": "/api/og"
+    },
+    {
+      "source": "/((?!api/|assets/|logo/|favicon\\.ico|robots\\.txt|index\\.html$).*)",
       "destination": "/index.html"
     }
   ]

@@ -1,9 +1,11 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'node:fs';
 import net from 'node:net';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
+import { buildOgMetadata, injectOgMetaIntoHtml } from './api/_ogHelper.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -479,18 +481,85 @@ Ketentuan:
     }
   });
 
+  const resolveServerOrigin = (req: express.Request): string => {
+    const envAppUrl = process.env.APP_URL?.trim();
+    if (envAppUrl) return envAppUrl.replace(/\/+$/, '');
+    const protoHeader = req.headers['x-forwarded-proto'];
+    const hostHeader = req.headers['x-forwarded-host'] || req.headers.host;
+    const proto = (Array.isArray(protoHeader) ? protoHeader[0] : protoHeader || req.protocol || 'http')
+      .split(',')[0]
+      .trim();
+    const host = (Array.isArray(hostHeader) ? hostHeader[0] : hostHeader || `localhost:${PORT}`)
+      .split(',')[0]
+      .trim();
+    return `${proto}://${host}`;
+  };
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
+
+    app.use(async (req, res, next) => {
+      const accept = String(req.headers.accept || '');
+      const ua = String(req.headers['user-agent'] || '');
+      const isHtmlPage =
+        req.method === 'GET' &&
+        !req.path.startsWith('/api/') &&
+        !req.path.startsWith('/@') &&
+        !req.path.startsWith('/src/') &&
+        !req.path.startsWith('/node_modules/') &&
+        !/\.[a-z0-9]{2,6}$/i.test(req.path) &&
+        (typeof req.query.artikel === 'string' ||
+          accept.includes('text/html') ||
+          /WhatsApp|facebookexternalhit|TelegramBot|Twitterbot|LinkedInBot|Slackbot|Discordbot/i.test(
+            ua
+          ));
+
+      if (!isHtmlPage) {
+        return next();
+      }
+
+      try {
+        const indexPath = path.resolve(__dirname, 'index.html');
+        const rawTemplate = fs.readFileSync(indexPath, 'utf8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawTemplate);
+        const artikelSlug =
+          typeof req.query.artikel === 'string' ? req.query.artikel : '';
+        const meta = await buildOgMetadata(
+          resolveServerOrigin(req),
+          artikelSlug,
+          req.path
+        );
+        const htmlWithOg = injectOgMetaIntoHtml(transformed, meta);
+        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(htmlWithOg);
+      } catch {
+        return next();
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    const distIndexPath = path.join(distPath, 'index.html');
+    app.use(express.static(distPath, { index: false }));
+    app.get('*', async (req, res) => {
+      try {
+        const rawHtml = fs.readFileSync(distIndexPath, 'utf8');
+        const artikelSlug =
+          typeof req.query.artikel === 'string' ? req.query.artikel : '';
+        const meta = await buildOgMetadata(
+          resolveServerOrigin(req),
+          artikelSlug,
+          req.path
+        );
+        const htmlWithOg = injectOgMetaIntoHtml(rawHtml, meta);
+        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(htmlWithOg);
+      } catch {
+        res.sendFile(distIndexPath);
+      }
     });
   }
 

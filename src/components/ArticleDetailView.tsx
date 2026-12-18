@@ -96,26 +96,58 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
     };
   }, []);
 
-  // SEO-Ready dynamic page title & meta description
+  const articleUrl = `${window.location.origin}/?artikel=${encodeURIComponent(resolvedArticle.slug)}`;
+
+  // SEO-Ready dynamic page title, description & OpenGraph tags
   useEffect(() => {
     const prevTitle = document.title;
-    document.title = `${resolvedArticle.title} — Harian Dialog`;
-    const metaDesc = document.querySelector('meta[name="description"]');
-    const prevDesc = metaDesc?.getAttribute('content') || '';
-    if (metaDesc) {
-      metaDesc.setAttribute('content', resolvedArticle.excerpt);
-    }
+    const pageTitle = `${resolvedArticle.title} — Harian Dialog`;
+    document.title = pageTitle;
+
+    const upsertMeta = (attr: 'name' | 'property', key: string, content: string) => {
+      let tag = document.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
+      if (!tag) {
+        tag = document.createElement('meta');
+        tag.setAttribute(attr, key);
+        document.head.appendChild(tag);
+      }
+      const prev = tag.getAttribute('content') || '';
+      tag.setAttribute('content', content);
+      return { tag, prev };
+    };
+
+    const rawThumb = resolvedArticle.imageUrl || resolvedArticle.imageUrls?.[0] || '';
+    const ogImg =
+      rawThumb && !rawThumb.startsWith('data:') && !rawThumb.startsWith('blob:')
+        ? rawThumb
+        : `${window.location.origin}/logo/logodialog.png`;
+
+    const updates = [
+      upsertMeta('name', 'description', resolvedArticle.excerpt),
+      upsertMeta('property', 'og:type', 'article'),
+      upsertMeta('property', 'og:url', articleUrl),
+      upsertMeta('property', 'og:title', pageTitle),
+      upsertMeta('property', 'og:description', resolvedArticle.excerpt),
+      upsertMeta('property', 'og:image', ogImg),
+      upsertMeta('name', 'twitter:title', pageTitle),
+      upsertMeta('name', 'twitter:description', resolvedArticle.excerpt),
+      upsertMeta('name', 'twitter:image', ogImg),
+    ];
+
+    const canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    const prevCanonical = canonical?.getAttribute('href') || '';
+    if (canonical) canonical.setAttribute('href', articleUrl);
+
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
     return () => {
       document.title = prevTitle;
-      if (metaDesc && prevDesc) {
-        metaDesc.setAttribute('content', prevDesc);
+      for (const { tag, prev } of updates) {
+        if (prev) tag.setAttribute('content', prev);
       }
+      if (canonical && prevCanonical) canonical.setAttribute('href', prevCanonical);
     };
-  }, [resolvedArticle]);
-
-  const articleUrl = `${window.location.origin}/?artikel=${encodeURIComponent(resolvedArticle.slug)}`;
+  }, [resolvedArticle, articleUrl]);
 
   const relatedArticles = useMemo(() => {
     const others = sortArticlesByNewest(

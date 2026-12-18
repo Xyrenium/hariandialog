@@ -201,8 +201,23 @@ export default function App() {
         if (!cmsService.getSavedSession()) {
           setLoginModalOpen(true);
         }
+        return;
+      }
+
+      setLoginModalOpen(false);
+      const nextParams = new URLSearchParams(window.location.search);
+      const nextSlug = nextParams.get('artikel');
+      if (nextSlug) {
+        cmsService.fetchArticleBySlug(nextSlug).then((found) => {
+          if (found && found.status === 'published') {
+            setSelectedArticleId(found.id);
+            setSelectedArticleObj(found);
+            setActiveView('article');
+          } else {
+            setActiveView('frontpage');
+          }
+        });
       } else {
-        setLoginModalOpen(false);
         setActiveView('frontpage');
       }
     };
@@ -258,7 +273,7 @@ export default function App() {
     articles[0];
 
   const navigateToPortal = (category: NewsCategory | 'SEMUA' = 'SEMUA') => {
-    if (isAdminRoutePath()) {
+    if (isAdminRoutePath() || window.location.search.includes('artikel=')) {
       window.history.pushState(null, '', '/');
     }
     setLoginModalOpen(false);
@@ -272,6 +287,12 @@ export default function App() {
     setArticles((prev) =>
       prev.some((a) => a.id === article.id) ? prev : [article, ...prev]
     );
+    if (!isAdminRoutePath()) {
+      const targetUrl = `/?artikel=${encodeURIComponent(article.slug)}`;
+      if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
+        window.history.pushState(null, '', targetUrl);
+      }
+    }
     setActiveView('article');
   };
 
@@ -301,8 +322,10 @@ export default function App() {
     setActiveView('swipe');
   };
 
-  const handleShareArticle = async (title: string) => {
-    const shareUrl = window.location.href;
+  const handleShareArticle = async (title: string, slug?: string) => {
+    const shareUrl = slug
+      ? `${window.location.origin}/?artikel=${encodeURIComponent(slug)}`
+      : window.location.href;
     try {
       await navigator.clipboard.writeText(`${title} — ${shareUrl}`);
     } catch {
