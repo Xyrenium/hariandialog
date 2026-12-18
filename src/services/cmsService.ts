@@ -51,6 +51,24 @@ const DEFAULT_CHECKLIST: ArticleChecklist = {
   seoTagsReady: false,
 };
 
+const ARTICLES_WRITE_TABLE = 'articles';
+const ARTICLES_VIEW_NAME = 'articles_with_views';
+let articlesWithViewsAvailable = true;
+
+function getArticlesReadTable(): string {
+  return articlesWithViewsAvailable ? ARTICLES_VIEW_NAME : ARTICLES_WRITE_TABLE;
+}
+
+function isMissingRelationError(err: { message?: string; code?: string } | null | undefined): boolean {
+  if (!err) return false;
+  const msg = err.message || '';
+  return (
+    err.code === 'PGRST205' ||
+    err.code === '42P01' ||
+    /relation .* does not exist|Could not find the table/i.test(msg)
+  );
+}
+
 const AD_SLOT_NAMES = {
   HEADER: 'header_leaderboard',
   SIDEBAR: 'sidebar_square',
@@ -390,7 +408,15 @@ function mapRowToArticle(row: SupabaseRow): Article {
         ? String(row.scheduled_at ?? row.scheduledAt)
         : undefined,
     readTime: String(row.read_time ?? row.readTime ?? ''),
-    views: Number(row.views ?? 0),
+    views: Math.max(0, Number(row.views ?? 0) || 0),
+    legacyViews: Math.max(0, Number(row.legacy_views ?? row.legacyViews ?? 0) || 0),
+    totalViews:
+      row.total_views !== undefined &&
+      row.total_views !== null &&
+      Number.isFinite(Number(row.total_views))
+        ? Math.max(0, Number(row.total_views))
+        : Math.max(0, Number(row.legacy_views ?? row.legacyViews ?? 0) || 0) +
+          Math.max(0, Number(row.views ?? 0) || 0),
     imageUrl: combinedImages[0] ?? null,
     imageUrls: combinedImages,
     imageCaption: String(row.image_caption ?? row.imageCaption ?? ''),
@@ -1279,20 +1305,28 @@ export const cmsService = {
     }
 
     try {
-      // Load 120 newest articles + top 8 newest published articles per category + exact DB counts
-      let latestQuery = await client
-        .from('articles')
-        .select('*')
-        .order('published_at', { ascending: false, nullsFirst: false })
-        .order('updated_at', { ascending: false })
-        .range(0, 119);
+      // Load 120 newest articles + top 8 newest published per category + top 10 popular (total_views DESC)
+      const queryLatestFrom = async (tableName: string) => {
+        let res = await client
+          .from(tableName)
+          .select('*')
+          .order('published_at', { ascending: false, nullsFirst: false })
+          .order('updated_at', { ascending: false })
+          .range(0, 119);
+        if (
+          res.error &&
+          (res.error.code === '42703' ||
+            /column .* does not exist/i.test(res.error.message || ''))
+        ) {
+          res = await client.from(tableName).select('*').range(0, 119);
+        }
+        return res;
+      };
 
-      if (
-        latestQuery.error &&
-        (latestQuery.error.code === '42703' ||
-          /column .* does not exist/i.test(latestQuery.error.message || ''))
-      ) {
-        latestQuery = await client.from('articles').select('*').range(0, 119);
+      let latestQuery = await queryLatestFrom(getArticlesReadTable());
+      if (latestQuery.error && articlesWithViewsAvailable && isMissingRelationError(latestQuery.error)) {
+        articlesWithViewsAvailable = false;
+        latestQuery = await queryLatestFrom(ARTICLES_WRITE_TABLE);
       }
 
       if (latestQuery.error) {
@@ -1304,11 +1338,13 @@ export const cmsService = {
         };
       }
 
-      const [stats, ...catSnapshots] = await Promise.all([
+      const readSource = getArticlesReadTable();
+      const [stats, popularList, ...catSnapshots] = await Promise.all([
         this.fetchArticleStats(),
+        this.fetchPopularArticles(10),
         ...NEWS_CATEGORIES.map((cat) =>
           client
-            .from('articles')
+            .from(readSource)
             .select('*')
             .eq('status', 'published')
             .or(CATEGORY_OR_FILTERS[cat])
@@ -1322,6 +1358,11 @@ export const cmsService = {
       for (const row of latestQuery.data ?? []) {
         const mapped = mapRowToArticle(row as SupabaseRow);
         mergedById.set(mapped.id, mapped);
+      }
+      for (const pop of popularList) {
+        if (!mergedById.has(pop.id)) {
+          mergedById.set(pop.id, pop);
+        }
       }
       for (const snap of catSnapshots) {
         if (!snap.error && Array.isArray(snap.data)) {
@@ -1394,9 +1435,9 @@ export const cmsService = {
       const from = (page - 1) * pageSize;
       const to = from + pageSize - 1;
 
-      const buildQuery = (withPublishedOrder: boolean) => {
+      const buildQuery = (tableName: string, withPublishedOrder: boolean) => {
         let q = client
-          .from('articles')
+          .from(tableName)
           .select('*', { count: 'exact' })
           .eq('status', 'published');
 
@@ -1424,13 +1465,20 @@ export const cmsService = {
         return q.range(from, to);
       };
 
-      let { data, count, error } = await buildQuery(true);
+      let { data, count, error } = await buildQuery(getArticlesReadTable(), true);
+      if (error && articlesWithViewsAvailable && isMissingRelationError(error)) {
+        articlesWithViewsAvailable = false;
+        const fallbackRes = await buildQuery(ARTICLES_WRITE_TABLE, true);
+        data = fallbackRes.data;
+        count = fallbackRes.count;
+        error = fallbackRes.error;
+      }
       if (
         error &&
         (error.code === '42703' ||
           /column .* does not exist/i.test(error.message || ''))
       ) {
-        const retry = await buildQuery(false);
+        const retry = await buildQuery(getArticlesReadTable(), false);
         data = retry.data;
         count = retry.count;
         error = retry.error;
@@ -1509,8 +1557,8 @@ export const cmsService = {
       const from = (page - 1) * pageSize;
       const to = from + pageSize - 1;
 
-      const buildQuery = (withOrder: boolean) => {
-        let q = client.from('articles').select('*', { count: 'exact' });
+      const buildQuery = (tableName: string, withOrder: boolean) => {
+        let q = client.from(tableName).select('*', { count: 'exact' });
         if (status !== 'all') {
           q = q.eq('status', status);
         }
@@ -1531,13 +1579,20 @@ export const cmsService = {
         return q.range(from, to);
       };
 
-      let { data, count, error } = await buildQuery(true);
+      let { data, count, error } = await buildQuery(getArticlesReadTable(), true);
+      if (error && articlesWithViewsAvailable && isMissingRelationError(error)) {
+        articlesWithViewsAvailable = false;
+        const fallbackRes = await buildQuery(ARTICLES_WRITE_TABLE, true);
+        data = fallbackRes.data;
+        count = fallbackRes.count;
+        error = fallbackRes.error;
+      }
       if (
         error &&
         (error.code === '42703' ||
           /column .* does not exist/i.test(error.message || ''))
       ) {
-        const retry = await buildQuery(false);
+        const retry = await buildQuery(getArticlesReadTable(), false);
         data = retry.data;
         count = retry.count;
         error = retry.error;
@@ -1578,6 +1633,53 @@ export const cmsService = {
     return res.articles;
   },
 
+  async fetchPopularArticles(limit: number = 5): Promise<Article[]> {
+    await initSupabaseRuntime();
+    const localSorted = [...this.getPublishedArticles()]
+      .sort((a, b) => {
+        const totalB = b.totalViews ?? (b.legacyViews ?? 0) + (b.views ?? 0);
+        const totalA = a.totalViews ?? (a.legacyViews ?? 0) + (a.views ?? 0);
+        return totalB - totalA;
+      })
+      .slice(0, limit);
+
+    const client = getSupabaseClient();
+    if (!client) return localSorted;
+
+    try {
+      const runQuery = (tableName: string, orderColumn: 'total_views' | 'views') =>
+        client
+          .from(tableName)
+          .select('*')
+          .eq('status', 'published')
+          .order(orderColumn, { ascending: false, nullsFirst: false })
+          .range(0, Math.max(0, limit - 1));
+
+      let res = await runQuery(
+        getArticlesReadTable(),
+        articlesWithViewsAvailable ? 'total_views' : 'views'
+      );
+
+      if (res.error && articlesWithViewsAvailable && isMissingRelationError(res.error)) {
+        articlesWithViewsAvailable = false;
+        res = await runQuery(ARTICLES_WRITE_TABLE, 'views');
+      } else if (
+        res.error &&
+        (res.error.code === '42703' || /column .* does not exist/i.test(res.error.message || ''))
+      ) {
+        res = await runQuery(ARTICLES_WRITE_TABLE, 'views');
+      }
+
+      if (res.error || !Array.isArray(res.data)) {
+        return localSorted;
+      }
+
+      return res.data.map((row) => mapRowToArticle(row as SupabaseRow));
+    } catch {
+      return localSorted;
+    }
+  },
+
   async fetchArticleById(id: string): Promise<Article | null> {
     await initSupabaseRuntime();
     const localMatch = this.getAllArticles().find((a) => a.id === id) || null;
@@ -1585,11 +1687,22 @@ export const cmsService = {
     if (!client) return localMatch;
 
     try {
-      const { data, error } = await client
-        .from('articles')
+      let { data, error } = await client
+        .from(getArticlesReadTable())
         .select('*')
         .eq('id', id)
         .maybeSingle();
+
+      if (error && articlesWithViewsAvailable && isMissingRelationError(error)) {
+        articlesWithViewsAvailable = false;
+        const fallbackRes = await client
+          .from(ARTICLES_WRITE_TABLE)
+          .select('*')
+          .eq('id', id)
+          .maybeSingle();
+        data = fallbackRes.data;
+        error = fallbackRes.error;
+      }
 
       if (error || !data) return localMatch;
       return mapRowToArticle(data as SupabaseRow);
@@ -1605,11 +1718,22 @@ export const cmsService = {
     if (!client) return localMatch;
 
     try {
-      const { data, error } = await client
-        .from('articles')
+      let { data, error } = await client
+        .from(getArticlesReadTable())
         .select('*')
         .eq('slug', slug)
         .maybeSingle();
+
+      if (error && articlesWithViewsAvailable && isMissingRelationError(error)) {
+        articlesWithViewsAvailable = false;
+        const fallbackRes = await client
+          .from(ARTICLES_WRITE_TABLE)
+          .select('*')
+          .eq('slug', slug)
+          .maybeSingle();
+        data = fallbackRes.data;
+        error = fallbackRes.error;
+      }
 
       if (error || !data) {
         return localMatch;
@@ -1846,16 +1970,100 @@ export const cmsService = {
     });
   },
 
-  async incrementArticleViewsAsync(id: string, knownViews?: number): Promise<Article[]> {
+  async incrementArticleViewsAsync(
+    id: string,
+    slugOrKnownViews?: string | number
+  ): Promise<{
+    articles: Article[];
+    views?: number;
+    legacyViews?: number;
+    totalViews?: number;
+  }> {
+    await initSupabaseRuntime();
     const current = this.getAllArticles();
-    const target = current.find((a) => a.id === id);
-    const baseViews = target?.views ?? knownViews ?? 0;
-    const nextViews = baseViews + 1;
-    const updated = target
-      ? current.map((a) => (a.id === id ? { ...a, views: nextViews } : a))
-      : current;
+    const target = current.find((a) => a.id === id || a.slug === id);
+    const slug =
+      typeof slugOrKnownViews === 'string' && slugOrKnownViews.trim()
+        ? slugOrKnownViews.trim()
+        : target?.slug || '';
+    const targetKey = slug || id;
 
-    if (target) {
+    let resolvedViews: number | undefined;
+    let resolvedLegacyViews: number | undefined;
+    let resolvedTotalViews: number | undefined;
+
+    // 1. Panggil endpoint server (/api/articles/view) yang melakukan filter bot & atomic RPC
+    try {
+      const apiRes = await fetch('/api/articles/view', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, slug }),
+      });
+      if (apiRes.ok) {
+        const payload = (await apiRes.json().catch(() => null)) as {
+          updated?: boolean;
+          views?: number;
+          legacyViews?: number;
+          totalViews?: number;
+        } | null;
+        if (payload?.updated && typeof payload.totalViews === 'number') {
+          resolvedViews = payload.views;
+          resolvedLegacyViews = payload.legacyViews;
+          resolvedTotalViews = payload.totalViews;
+        }
+      }
+    } catch {
+      // Lanjut fallback RPC langsung bila endpoint tidak terjangkau
+    }
+
+    // 2. Fallback langsung ke Supabase RPC increment_article_views (tetap atomic, tanpa read-then-write)
+    const client = getSupabaseClient();
+    if (resolvedTotalViews === undefined && client && targetKey) {
+      try {
+        const { data, error } = await client.rpc('increment_article_views', {
+          article_slug: targetKey,
+        });
+        if (!error && data) {
+          const row = (Array.isArray(data) ? data[0] : data) as SupabaseRow | undefined;
+          if (row) {
+            resolvedViews = Math.max(0, Number(row.views ?? 0) || 0);
+            resolvedLegacyViews = Math.max(0, Number(row.legacy_views ?? 0) || 0);
+            resolvedTotalViews =
+              row.total_views !== undefined && row.total_views !== null
+                ? Math.max(0, Number(row.total_views))
+                : resolvedLegacyViews + resolvedViews;
+          }
+        }
+      } catch {
+        // Non-critical analytics error
+      }
+    }
+
+    // 3. Fallback localStorage murni hanya jika Supabase belum aktif
+    if (resolvedTotalViews === undefined && !client) {
+      const fallbackBaseViews =
+        target?.views ?? (typeof slugOrKnownViews === 'number' ? slugOrKnownViews : 0);
+      const legacyBase = target?.legacyViews ?? 0;
+      resolvedViews = fallbackBaseViews + 1;
+      resolvedLegacyViews = legacyBase;
+      resolvedTotalViews = legacyBase + resolvedViews;
+    }
+
+    const updated =
+      target && resolvedTotalViews !== undefined
+        ? current.map((a) =>
+            a.id === target.id
+              ? {
+                  ...a,
+                  views: resolvedViews ?? a.views + 1,
+                  legacyViews: resolvedLegacyViews ?? a.legacyViews ?? 0,
+                  totalViews: resolvedTotalViews,
+                }
+              : a
+          )
+        : current;
+
+    if (target && resolvedTotalViews !== undefined) {
       if (isSupabaseActive()) {
         safeCacheArticles(updated);
       } else {
@@ -1863,26 +2071,12 @@ export const cmsService = {
       }
     }
 
-    const client = getSupabaseClient();
-    if (client) {
-      try {
-        let viewsToSave = nextViews;
-        if (!target && knownViews === undefined) {
-          const { data } = await client
-            .from('articles')
-            .select('views')
-            .eq('id', id)
-            .maybeSingle();
-          if (data && typeof (data as SupabaseRow).views === 'number') {
-            viewsToSave = Number((data as SupabaseRow).views) + 1;
-          }
-        }
-        await client.from('articles').update({ views: viewsToSave }).eq('id', id);
-      } catch {
-        // Non-critical analytics update
-      }
-    }
-    return updated;
+    return {
+      articles: updated,
+      views: resolvedViews,
+      legacyViews: resolvedLegacyViews,
+      totalViews: resolvedTotalViews,
+    };
   },
 
   async deleteArticleAsync(id: string): Promise<Article[]> {

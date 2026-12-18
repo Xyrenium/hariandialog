@@ -23,6 +23,7 @@ import {
 } from './services/cmsService';
 import { FrontpageView } from './components/FrontpageView';
 import { ArticleDetailView } from './components/ArticleDetailView';
+import { TrackedViewsResult } from './components/ArticleViewTracker';
 import { SwipeNewsView } from './components/SwipeNewsView';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { LoginModal } from './components/LoginModal';
@@ -259,23 +260,25 @@ export default function App() {
     setActiveView('article');
   };
 
-  const handleArticleViewed = (articleId: string) => {
-    const knownViews =
-      articles.find((a) => a.id === articleId)?.views ??
-      (selectedArticleObj?.id === articleId ? selectedArticleObj.views : undefined);
-    cmsService
-      .incrementArticleViewsAsync(articleId, knownViews)
-      .then((next) => {
-        if (next.length > 0) {
-          setArticles((prev) => {
-            const updatedMap = new Map(next.map((a) => [a.id, a]));
-            return prev.map((a) => updatedMap.get(a.id) || a);
-          });
-        }
-      })
-      .catch(() => {
-        // Non-critical analytics error
-      });
+  const handleArticleViewed = (
+    articleId: string,
+    tracked?: TrackedViewsResult
+  ) => {
+    if (!tracked || tracked.totalViews === undefined) return;
+
+    const applyPatch = (art: Article): Article => ({
+      ...art,
+      views: tracked.views ?? art.views,
+      legacyViews: tracked.legacyViews ?? art.legacyViews ?? 0,
+      totalViews: tracked.totalViews,
+    });
+
+    setArticles((prev) =>
+      prev.map((a) => (a.id === articleId ? applyPatch(a) : a))
+    );
+    setSelectedArticleObj((prev) =>
+      prev && prev.id === articleId ? applyPatch(prev) : prev
+    );
   };
 
   const handleOpenSwipe = (articleId?: string) => {

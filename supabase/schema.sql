@@ -80,7 +80,8 @@ create table if not exists public.articles (
   author text not null,
   author_role text not null default 'Redaksi',
   read_time text not null default '1 mnt baca',
-  views integer not null default 0,
+  legacy_views bigint not null default 0,
+  views bigint not null default 0,
   image_url text,
   image_urls jsonb not null default '[]'::jsonb,
   image_caption text not null default '',
@@ -108,7 +109,8 @@ alter table public.articles add column if not exists status text not null defaul
 alter table public.articles add column if not exists author text not null default 'Redaksi';
 alter table public.articles add column if not exists author_role text not null default 'Redaksi';
 alter table public.articles add column if not exists read_time text not null default '1 mnt baca';
-alter table public.articles add column if not exists views integer not null default 0;
+alter table public.articles add column if not exists legacy_views bigint not null default 0;
+alter table public.articles add column if not exists views bigint not null default 0;
 alter table public.articles add column if not exists image_url text;
 alter table public.articles add column if not exists image_urls jsonb not null default '[]'::jsonb;
 alter table public.articles add column if not exists image_caption text not null default '';
@@ -219,3 +221,47 @@ create policy "Tim redaksi terautentikasi dapat mengubah/menghapus gambar"
 -- 5. Hak akses dasar role anon & authenticated pada tabel public
 grant select on public.profiles, public.articles, public.ads_slots to anon;
 grant select, insert, update, delete on public.profiles, public.articles, public.ads_slots to authenticated;
+
+-- 6. View articles_with_views & Atomic RPC increment_article_views
+create or replace view public.articles_with_views
+with (security_invoker = true) as
+select
+  a.*,
+  (coalesce(a.legacy_views, 0) + coalesce(a.views, 0))::bigint as total_views
+from public.articles a;
+
+grant select on public.articles_with_views to anon, authenticated;
+
+create or replace function public.increment_article_views(article_slug text)
+returns table (
+  id uuid,
+  slug text,
+  views bigint,
+  legacy_views bigint,
+  total_views bigint
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if article_slug is null or btrim(article_slug) = '' then
+    return;
+  end if;
+
+  return query
+  update public.articles as a
+  set views = coalesce(a.views, 0) + 1
+  where (a.slug = btrim(article_slug) or a.id::text = btrim(article_slug))
+    and a.status = 'published'
+  returning
+    a.id,
+    a.slug,
+    coalesce(a.views, 0)::bigint as views,
+    coalesce(a.legacy_views, 0)::bigint as legacy_views,
+    (coalesce(a.legacy_views, 0) + coalesce(a.views, 0))::bigint as total_views;
+end;
+$$;
+
+revoke all on function public.increment_article_views(text) from public;
+grant execute on function public.increment_article_views(text) to anon, authenticated;

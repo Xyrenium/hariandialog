@@ -25,6 +25,7 @@ import {
 } from '../../types/news';
 import { NEWS_CATEGORIES } from '../../data/editorialConfig';
 import { cmsService } from '../../services/cmsService';
+import { getArticleTotalViews } from '../../utils/viewFormat';
 import { NewsVisual } from '../NewsVisual';
 
 interface ApprovalQueuePanelProps {
@@ -352,7 +353,7 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
                         </span>
                       </td>
                       <td className="py-3 px-3 hidden md:table-cell align-top text-right font-mono-tabular text-neutral-600 dark:text-neutral-300">
-                        {item.views.toLocaleString('id-ID')}
+                        {getArticleTotalViews(item).toLocaleString('id-ID')}
                       </td>
                       <td
                         className="py-3 px-4 align-top text-right"

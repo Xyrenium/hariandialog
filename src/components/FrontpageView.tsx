@@ -13,6 +13,7 @@ import {
   Loader2,
   ChevronLeft,
   ChevronRight,
+  Eye,
 } from 'lucide-react';
 import {
   AdSettings,
@@ -31,6 +32,10 @@ import {
   sortArticlesByNewest,
 } from '../services/cmsService';
 import { getActiveBannersByPosition } from '../utils/sponsorUtils';
+import {
+  formatViewsLabel,
+  getArticleTotalViews,
+} from '../utils/viewFormat';
 import { SponsorBannerMedia } from './SponsorBannerMedia';
 import { NewsVisual } from './NewsVisual';
 import { InfoModalType } from './EditorialModals';
@@ -91,9 +96,24 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
   const [homeLoadingMore, setHomeLoadingMore] = useState<boolean>(false);
   const [homeHasMore, setHomeHasMore] = useState<boolean>(true);
 
+  // Popular articles ranked by total_views from articles_with_views
+  const [remotePopularArticles, setRemotePopularArticles] = useState<Article[]>([]);
+
   // Sorotan Kilas Berita carousel state & refs
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const [carouselPaused, setCarouselPaused] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    cmsService.fetchPopularArticles(5).then((list) => {
+      if (!cancelled && list.length > 0) {
+        setRemotePopularArticles(list);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     setSelectedCategory(initialCategory);
@@ -291,10 +311,21 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
     [publishedArticles]
   );
 
-  const popularArticles = useMemo(
-    () => [...publishedArticles].sort((a, b) => b.views - a.views).slice(0, 5),
-    [publishedArticles]
-  );
+  const popularArticles = useMemo(() => {
+    const merged = new Map<string, Article>();
+    for (const art of remotePopularArticles) {
+      if (art.status === 'published') merged.set(art.id, art);
+    }
+    for (const art of publishedArticles) {
+      const prev = merged.get(art.id);
+      if (!prev || getArticleTotalViews(art) >= getArticleTotalViews(prev)) {
+        merged.set(art.id, art);
+      }
+    }
+    return Array.from(merged.values())
+      .sort((a, b) => getArticleTotalViews(b) - getArticleTotalViews(a))
+      .slice(0, 5);
+  }, [publishedArticles, remotePopularArticles]);
 
   const breakingArticles = useMemo(
     () => publishedArticles.filter((a) => a.isBreaking || a.isHero).slice(0, 8),
@@ -949,6 +980,11 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                     </span>
                     <span aria-hidden="true">·</span>
                     <span>{heroArticle.publishedAt}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1 font-mono-tabular">
+                      <Eye className="h-3.5 w-3.5" />
+                      <span>{formatViewsLabel(getArticleTotalViews(heroArticle), 'compact')}</span>
+                    </span>
                   </div>
 
                   {heroArticle.subtitle && (
@@ -1064,6 +1100,11 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                                 </span>
                                 <span aria-hidden="true">·</span>
                                 <span>{art.publishedAt}</span>
+                                <span aria-hidden="true">·</span>
+                                <span className="inline-flex items-center gap-1 font-mono-tabular">
+                                  <Eye className="h-3 w-3" />
+                                  <span>{formatViewsLabel(getArticleTotalViews(art), 'compact')}</span>
+                                </span>
                               </div>
                               <h3
                                 onClick={() => onSelectArticle(art)}
@@ -1115,6 +1156,11 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                               </span>
                               <span aria-hidden="true">·</span>
                               <span>{art.publishedAt}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="inline-flex items-center gap-1 font-mono-tabular">
+                                <Eye className="h-3 w-3" />
+                                <span>{formatViewsLabel(getArticleTotalViews(art), 'compact')}</span>
+                              </span>
                             </div>
                             <h3
                               onClick={() => onSelectArticle(art)}
@@ -1238,7 +1284,7 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                           {art.title}
                         </h3>
                         <p className="mt-1 font-mono-tabular text-[11px] text-neutral-400">
-                          {art.views.toLocaleString('id-ID')} pembaca
+                          {formatViewsLabel(getArticleTotalViews(art), 'full')}
                         </p>
                       </div>
                     </button>
@@ -1320,6 +1366,11 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                               </span>
                               <span aria-hidden="true">·</span>
                               <span>{items[0].publishedAt}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="inline-flex items-center gap-1 font-mono-tabular">
+                                <Eye className="h-3 w-3" />
+                                <span>{formatViewsLabel(getArticleTotalViews(items[0]), 'compact')}</span>
+                              </span>
                             </div>
                             <h3
                               onClick={() => onSelectArticle(items[0])}
@@ -1368,8 +1419,9 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                                 <h3 className="mt-1 font-editorial text-sm sm:text-base font-bold leading-snug text-neutral-900 dark:text-white group-hover:text-[#C81E1E] dark:group-hover:text-orange-400 transition-colors line-clamp-2">
                                   {art.title}
                                 </h3>
-                                <p className="mt-1.5 text-[11px] text-neutral-500 dark:text-neutral-400">
-                                  {formatCardCredit(art.author)}
+                                <p className="mt-1.5 font-mono-tabular text-[11px] text-neutral-500 dark:text-neutral-400">
+                                  {formatCardCredit(art.author)} ·{' '}
+                                  {formatViewsLabel(getArticleTotalViews(art), 'compact')}
                                 </p>
                               </div>
                             </article>
@@ -1414,7 +1466,10 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                               </div>
                               <div className="p-4">
                                 <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                                  {art.publishedAt}
+                                  {art.publishedAt} ·{' '}
+                                  <span className="font-mono-tabular">
+                                    {formatViewsLabel(getArticleTotalViews(art), 'compact')}
+                                  </span>
                                 </p>
                                 <h3
                                   onClick={() => onSelectArticle(art)}
@@ -1469,7 +1524,10 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                             </div>
                             <div className="p-4">
                               <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                                {art.publishedAt}
+                                {art.publishedAt} ·{' '}
+                                <span className="font-mono-tabular">
+                                  {formatViewsLabel(getArticleTotalViews(art), 'compact')}
+                                </span>
                               </p>
                               <h3
                                 onClick={() => onSelectArticle(art)}
@@ -1520,7 +1578,10 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                               </div>
                               <div className="p-4">
                                 <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                                  {art.publishedAt}
+                                  {art.publishedAt} ·{' '}
+                                  <span className="font-mono-tabular">
+                                    {formatViewsLabel(getArticleTotalViews(art), 'compact')}
+                                  </span>
                                 </p>
                                 <h3
                                   onClick={() => onSelectArticle(art)}
@@ -1563,7 +1624,10 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                               <div className="min-w-0 flex-1">
                                 <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
                                   {art.publishedAt} ·{' '}
-                                  {formatCardCredit(art.author)}
+                                  {formatCardCredit(art.author)} ·{' '}
+                                  <span className="font-mono-tabular">
+                                    {formatViewsLabel(getArticleTotalViews(art), 'compact')}
+                                  </span>
                                 </p>
                                 <h3 className="mt-0.5 font-editorial text-sm font-bold leading-snug text-neutral-900 dark:text-white group-hover:text-[#C81E1E] dark:group-hover:text-orange-400 transition-colors line-clamp-2">
                                   {art.title}

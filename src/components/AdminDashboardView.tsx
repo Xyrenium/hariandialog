@@ -23,6 +23,7 @@ import {
   AuthUser,
   SponsorBanner,
 } from '../types/news';
+import { getArticleTotalViews } from '../utils/viewFormat';
 import { ApprovalQueuePanel } from './admin/ApprovalQueuePanel';
 import { ArticleEditorPanel } from './admin/ArticleEditorPanel';
 import { SwipeManagerPanel } from './admin/SwipeManagerPanel';
@@ -125,7 +126,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const activeSwipeCount = hasDbStats
     ? articleStats!.swipeActive
     : articles.filter((a) => a.status === 'published' && a.swipeActive).length;
-  const totalViews = articles.reduce((sum, a) => sum + (a.views || 0), 0);
+  const totalViews = articles.reduce((sum, a) => sum + getArticleTotalViews(a), 0);
   const activeAdSlotsCount =
     adSettings.sponsorBanners.filter((b) => b.active).length +
     (adSettings.autoAdsEnabled ? 1 : 0);

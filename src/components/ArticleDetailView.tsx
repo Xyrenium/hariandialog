@@ -11,11 +11,20 @@ import {
   Moon,
   TrendingUp,
   ArrowRight,
+  Eye,
 } from 'lucide-react';
 import { AdSettings, Article, FontSizeOption, NewsCategory } from '../types/news';
 import { formatCardCredit } from '../data/editorialConfig';
 import { cmsService, sortArticlesByNewest } from '../services/cmsService';
 import { getActiveBannersByPosition } from '../utils/sponsorUtils';
+import {
+  formatViewsLabel,
+  getArticleTotalViews,
+} from '../utils/viewFormat';
+import {
+  ArticleViewTracker,
+  TrackedViewsResult,
+} from './ArticleViewTracker';
 import { SponsorBannerMedia } from './SponsorBannerMedia';
 import { NewsVisual } from './NewsVisual';
 import { BrandLogo } from './BrandLogo';
@@ -33,7 +42,7 @@ interface ArticleDetailViewProps {
   onSelectArticle: (article: Article) => void;
   onOpenSwipe: (articleId: string) => void;
   onNotify: (msg: string) => void;
-  onArticleViewed?: (articleId: string) => void;
+  onArticleViewed?: (articleId: string, tracked?: TrackedViewsResult) => void;
 }
 
 export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
@@ -52,20 +61,40 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [resolvedArticle, setResolvedArticle] = useState<Article>(article);
+  const [remotePopular, setRemotePopular] = useState<Article[]>([]);
 
   useEffect(() => {
     setResolvedArticle(article);
-    onArticleViewed?.(article.id);
     let cancelled = false;
     cmsService.fetchArticleBySlug(article.slug).then((fresh) => {
       if (!cancelled && fresh) {
-        setResolvedArticle(fresh);
+        setResolvedArticle((curr) => ({
+          ...fresh,
+          views: Math.max(fresh.views, curr.id === fresh.id ? curr.views : 0),
+          legacyViews: fresh.legacyViews ?? curr.legacyViews ?? 0,
+          totalViews: Math.max(
+            getArticleTotalViews(fresh),
+            curr.id === fresh.id ? getArticleTotalViews(curr) : 0
+          ),
+        }));
       }
     });
     return () => {
       cancelled = true;
     };
   }, [article.id]);
+
+  useEffect(() => {
+    let cancelled = false;
+    cmsService.fetchPopularArticles(5).then((list) => {
+      if (!cancelled && list.length > 0) {
+        setRemotePopular(list);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // SEO-Ready dynamic page title & meta description
   useEffect(() => {
@@ -97,14 +126,23 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
     return [...sameCat, ...rest].slice(0, 4);
   }, [allArticles, resolvedArticle]);
 
-  const popularArticles = useMemo(
-    () =>
-      allArticles
-        .filter((a) => a.status === 'published')
-        .sort((a, b) => b.views - a.views)
-        .slice(0, 5),
-    [allArticles]
-  );
+  const popularArticles = useMemo(() => {
+    const merged = new Map<string, Article>();
+    for (const art of remotePopular) {
+      if (art.status === 'published') merged.set(art.id, art);
+    }
+    for (const art of allArticles) {
+      if (art.status === 'published') {
+        const prev = merged.get(art.id);
+        if (!prev || getArticleTotalViews(art) >= getArticleTotalViews(prev)) {
+          merged.set(art.id, art);
+        }
+      }
+    }
+    return Array.from(merged.values())
+      .sort((a, b) => getArticleTotalViews(b) - getArticleTotalViews(a))
+      .slice(0, 5);
+  }, [allArticles, remotePopular]);
 
   const sidebarBanners = useMemo(
     () => getActiveBannersByPosition(adSettings.sponsorBanners, 'sidebar'),
@@ -139,6 +177,21 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
 
   return (
     <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#0B0F19] text-[#111827] dark:text-neutral-100 transition-colors">
+      <ArticleViewTracker
+        articleId={resolvedArticle.id}
+        slug={resolvedArticle.slug}
+        enabled={resolvedArticle.status === 'published'}
+        onTracked={(tracked) => {
+          setResolvedArticle((prev) => ({
+            ...prev,
+            views: tracked.views ?? prev.views,
+            legacyViews: tracked.legacyViews ?? prev.legacyViews ?? 0,
+            totalViews: tracked.totalViews ?? getArticleTotalViews(prev),
+          }));
+          onArticleViewed?.(resolvedArticle.id, tracked);
+        }}
+      />
+
       {/* Clean Sticky Reader Header */}
       <header className="sticky top-0 z-40 border-b border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-[#111827]/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-4 px-4 sm:px-6 py-3">
@@ -216,6 +269,11 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>{resolvedArticle.publishedAt}</span>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1 font-mono-tabular font-medium text-neutral-600 dark:text-neutral-300">
+                  <Eye className="h-3.5 w-3.5 text-neutral-400" />
+                  <span>{formatViewsLabel(getArticleTotalViews(resolvedArticle), 'full')}</span>
+                </span>
               </div>
 
               {resolvedArticle.subtitle && (
@@ -437,6 +495,9 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
                       <h3 className="mt-0.5 text-sm font-semibold leading-snug text-neutral-900 dark:text-neutral-100 group-hover:text-[#C81E1E] line-clamp-2">
                         {art.title}
                       </h3>
+                      <p className="mt-1 font-mono-tabular text-[11px] text-neutral-400">
+                        {formatViewsLabel(getArticleTotalViews(art), 'compact')}
+                      </p>
                     </div>
                   </button>
                 ))}

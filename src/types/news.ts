@@ -48,6 +48,8 @@ export interface Article {
   scheduledAt?: string;
   readTime: string;
   views: number;
+  legacyViews?: number;
+  totalViews?: number;
   imageUrl: string | null;
   imageUrls?: string[];
   imageCaption: string;
