@@ -10,14 +10,13 @@ import {
   User,
   AlertTriangle,
   Loader2,
-  Database,
   CheckCircle2,
   UserPlus,
   LogIn,
 } from 'lucide-react';
 import { AuthUser, UserRole } from '../types/news';
 import { ROLE_DEFAULT_TITLES } from '../data/editorialConfig';
-import { initSupabaseRuntime, isSupabaseActive } from '../lib/supabase';
+import { initSupabaseRuntime } from '../lib/supabase';
 import { cmsService } from '../services/cmsService';
 import { BrandLogo } from './BrandLogo';
 
@@ -83,17 +82,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
-  const [supabaseReady, setSupabaseReady] = useState<boolean>(() =>
-    isSupabaseActive()
-  );
 
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg(null);
     setInfoMsg(null);
-    initSupabaseRuntime().then((ready) => {
-      setSupabaseReady(ready);
-    });
+    initSupabaseRuntime().catch(() => {});
   }, [isOpen]);
 
   if (!isOpen) return null;
@@ -120,16 +114,16 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     setIsSubmitting(true);
     try {
       const ready = await initSupabaseRuntime();
-      setSupabaseReady(ready);
 
       if (!ready) {
-        // Supabase key belum terpasang: tolak klaim tersimpan ke Supabase atau izinkan mode lokal secara eksplisit
+        const derivedRaw = (
+          fullName.trim() ||
+          cleanEmail.split('@')[0] ||
+          ROLE_DEFAULT_TITLES[selectedRole]
+        ).trim();
         const localUser: AuthUser = {
           id: `usr-${Date.now().toString(36)}`,
-          name:
-            fullName.trim() ||
-            cleanEmail.split('@')[0] ||
-            ROLE_DEFAULT_TITLES[selectedRole],
+          name: derivedRaw.toLowerCase() === 'dialog' ? 'Harian Dialog' : derivedRaw,
           email: cleanEmail,
           role: selectedRole,
           title: jobTitle.trim() || ROLE_DEFAULT_TITLES[selectedRole],
@@ -152,7 +146,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         if (res.requiresEmailConfirmation || !res.user) {
           setInfoMsg(
             res.message ||
-              'Pendaftaran berhasil di Supabase Auth. Cek email Anda untuk verifikasi sebelum masuk.'
+              'Pendaftaran berhasil. Cek email Anda untuk verifikasi sebelum masuk.'
           );
           setAuthMode('login');
           return;
@@ -192,20 +186,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             <BrandLogo size="sm" />
             <div>
               <h2 className="font-editorial text-lg font-bold leading-tight">
-                Ruang Redaksi — Autentikasi CMS
+                Ruang Redaksi Harian Dialog
               </h2>
-              <div className="mt-0.5 flex items-center gap-1.5 text-xs">
-                <Database className="h-3.5 w-3.5 text-neutral-400" />
-                {supabaseReady ? (
-                  <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                    Terhubung ke Supabase Auth & Database
-                  </span>
-                ) : (
-                  <span className="font-semibold text-amber-600 dark:text-amber-400">
-                    Mode Lokal Browser (Anon Key Supabase belum terpasang)
-                  </span>
-                )}
-              </div>
+              <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+                Masuk atau daftarkan akun tim redaksi Anda
+              </p>
             </div>
           </div>
           <button
@@ -218,27 +203,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-5 max-h-[85vh] overflow-y-auto">
-          {!supabaseReady && (
-            <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3.5 text-xs text-amber-900 dark:text-amber-200 space-y-1.5">
-              <p className="font-bold flex items-center gap-1.5">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                Koneksi Supabase Belum Aktif di Deploy Ini
-              </p>
-              <p className="leading-relaxed">
-                Environment variable{' '}
-                <code className="rounded bg-amber-200/70 dark:bg-amber-900 px-1 font-mono">
-                  VITE_SUPABASE_ANON_KEY
-                </code>{' '}
-                (atau{' '}
-                <code className="rounded bg-amber-200/70 dark:bg-amber-900 px-1 font-mono">
-                  SUPABASE_ANON_KEY
-                </code>
-                ) belum terdeteksi pada Vercel / Secrets AI Studio / <code className="font-mono">.env</code>.
-                Jika Anda baru menambahkannya di Vercel, lakukan <strong>Redeploy</strong> agar aktif.
-                Selama belum terpasang, data hanya tersimpan di browser dan <strong>tidak masuk ke tabel Supabase</strong>.
-              </p>
-            </div>
-          )}
 
           {/* Switch Daftar vs Masuk */}
           <div className="grid grid-cols-2 gap-2 rounded-xl bg-neutral-100 dark:bg-neutral-900 p-1">
@@ -288,7 +252,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             </div>
           )}
 
-          {(authMode === 'register' || !supabaseReady) && (
+          {authMode === 'register' && (
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 mb-3">
                 Pilih Peran Akses (Role Access Control)
@@ -407,27 +371,19 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-              {supabaseReady
-                ? authMode === 'register'
-                  ? 'Akun akan didaftarkan ke Supabase Auth & tabel profiles.'
-                  : 'Masuk menggunakan akun yang terdaftar di Supabase Auth.'
-                : 'Peringatan: Mode Offline Browser (tidak tersimpan ke Supabase).'}
+              {authMode === 'register'
+                ? 'Akun baru akan didaftarkan untuk akses Ruang Redaksi.'
+                : 'Masuk menggunakan email dan kata sandi redaksi terdaftar.'}
             </p>
             <button
               type="submit"
               disabled={isSubmitting}
-              className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold text-white shadow-sm disabled:opacity-60 transition-colors cursor-pointer ${
-                supabaseReady
-                  ? 'bg-[#C81E1E] hover:bg-[#991B1B]'
-                  : 'bg-amber-700 hover:bg-amber-800'
-              }`}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#C81E1E] hover:bg-[#991B1B] px-5 py-2.5 text-xs font-bold text-white shadow-sm disabled:opacity-60 transition-colors cursor-pointer"
             >
               {isSubmitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               <span>
-                {!supabaseReady
-                  ? `Masuk Mode Offline Browser (${ROLE_DESCRIPTIONS.find((r) => r.role === selectedRole)?.label})`
-                  : authMode === 'register'
-                  ? `Daftar ${ROLE_DESCRIPTIONS.find((r) => r.role === selectedRole)?.label} ke Supabase`
+                {authMode === 'register'
+                  ? `Daftar ${ROLE_DESCRIPTIONS.find((r) => r.role === selectedRole)?.label}`
                   : 'Masuk ke Ruang Redaksi'}
               </span>
               <ArrowRight className="h-3.5 w-3.5" />

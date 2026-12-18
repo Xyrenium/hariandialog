@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import net from 'node:net';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
@@ -8,6 +9,49 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = 3000;
+const MAX_PROXY_IMAGE_BYTES = 10 * 1024 * 1024;
+
+function isBlockedImageHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    host === 'localhost' ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.localhost')
+  ) {
+    return true;
+  }
+
+  if (net.isIPv4(host)) {
+    const [a, b] = host.split('.').map(Number);
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168)
+    ) {
+      return true;
+    }
+  }
+
+  if (net.isIPv6(host)) {
+    if (
+      host === '::' ||
+      host === '::1' ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      host.startsWith('fe80')
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 async function startServer() {
   const app = express();
@@ -42,13 +86,75 @@ async function startServer() {
     });
   });
 
+  // Same-origin image proxy for Canvas PNG export of external article background photos
+  app.get('/api/proxy-image', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl) {
+      return res.status(400).json({ error: 'Parameter url wajib diisi.' });
+    }
+
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return res.status(400).json({ error: 'URL gambar tidak valid.' });
+    }
+
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return res.status(400).json({ error: 'Protokol URL tidak didukung.' });
+    }
+
+    if (isBlockedImageHost(parsed.hostname)) {
+      return res.status(403).json({ error: 'Host gambar tidak diizinkan.' });
+    }
+
+    try {
+      const upstream = await fetch(parsed.toString(), {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(10000),
+      });
+
+      if (!upstream.ok) {
+        return res.status(502).json({ error: 'Gagal mengunduh gambar dari sumber.' });
+      }
+
+      const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
+      const looksLikeImageExt = /\.(png|jpe?g|webp|gif|avif|bmp|svg)(\?|#|$)/i.test(
+        parsed.pathname
+      );
+      if (!contentType.startsWith('image/') && !looksLikeImageExt) {
+        return res.status(415).json({ error: 'Konten bukan file gambar yang valid.' });
+      }
+
+      const arrayBuffer = await upstream.arrayBuffer();
+      if (arrayBuffer.byteLength === 0 || arrayBuffer.byteLength > MAX_PROXY_IMAGE_BYTES) {
+        return res.status(413).json({ error: 'Ukuran gambar melebihi batas.' });
+      }
+
+      res.setHeader(
+        'Content-Type',
+        contentType.startsWith('image/') ? contentType : 'image/jpeg'
+      );
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      return res.status(200).send(Buffer.from(arrayBuffer));
+    } catch {
+      return res.status(502).json({ error: 'Gagal memuat gambar.' });
+    }
+  });
+
   // Server-side Gemini API route for IG Post Generator
   app.post('/api/gemini/ig-post', async (req, res) => {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
       return res.status(503).json({
-        error: 'GEMINI_API_KEY_NOT_CONFIGURED',
-        message: 'GEMINI_API_KEY belum dikonfigurasi pada environment server.',
+        error: 'SERVICE_NOT_CONFIGURED',
+        message: 'Layanan generator otomatis belum dikonfigurasi pada server.',
       });
     }
 
@@ -128,8 +234,8 @@ Ketentuan:
       const rawText = (response.text ?? '').trim();
       if (!rawText) {
         return res.status(502).json({
-          error: 'EMPTY_AI_RESPONSE',
-          message: 'Model Gemini tidak mengembalikan respons.',
+          error: 'EMPTY_GENERATOR_RESPONSE',
+          message: 'Layanan generator otomatis tidak mengembalikan respons.',
         });
       }
 
@@ -146,12 +252,10 @@ Ketentuan:
           ? parsed.hashtags.map(String)
           : [],
       });
-    } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : 'Gagal menghubungi layanan Gemini API.';
+    } catch {
       return res.status(502).json({
-        error: 'GEMINI_UPSTREAM_ERROR',
-        message,
+        error: 'GENERATOR_UPSTREAM_ERROR',
+        message: 'Gagal memproses generator konten otomatis.',
       });
     }
   });

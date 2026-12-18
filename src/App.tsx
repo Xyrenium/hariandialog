@@ -8,18 +8,25 @@ import { AlertTriangle, CheckCircle2, X } from 'lucide-react';
 import {
   AdSettings,
   Article,
+  ArticleStats,
   AuthUser,
+  FontSizeOption,
   NewsCategory,
   SponsorBanner,
   ViewMode,
 } from './types/news';
 import { initSupabaseRuntime } from './lib/supabase';
-import { cmsService } from './services/cmsService';
+import {
+  cmsService,
+  createEmptyArticleStats,
+  sortArticlesByNewest,
+} from './services/cmsService';
 import { FrontpageView } from './components/FrontpageView';
 import { ArticleDetailView } from './components/ArticleDetailView';
 import { SwipeNewsView } from './components/SwipeNewsView';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { LoginModal } from './components/LoginModal';
+import { BrandLogo } from './components/BrandLogo';
 import {
   EditorialInfoModal,
   InfoModalType,
@@ -30,14 +37,35 @@ interface ToastState {
   variant: 'success' | 'error';
 }
 
+function isAdminRoutePath(pathname: string = window.location.pathname): boolean {
+  return pathname.toLowerCase().replace(/\/+$/, '') === '/admindialog';
+}
+
 export default function App() {
-  const [activeView, setActiveView] = useState<ViewMode>('frontpage');
+  const [activeView, setActiveView] = useState<ViewMode>(() =>
+    isAdminRoutePath() ? 'admin' : 'frontpage'
+  );
   const [darkMode, setDarkMode] = useState<boolean>(false);
+  const [fontSize, setFontSize] = useState<FontSizeOption>(() => {
+    try {
+      const saved = localStorage.getItem('hd_font_size');
+      if (saved === 'kecil' || saved === 'sedang' || saved === 'besar') {
+        return saved;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return 'sedang';
+  });
 
   // Persistent CMS state loaded via services/cmsService.ts (zero mock data)
   const [articles, setArticles] = useState<Article[]>(() =>
     cmsService.getAllArticles()
   );
+  const [articleStats, setArticleStats] = useState<ArticleStats>(() =>
+    createEmptyArticleStats()
+  );
+  const [adminRefreshToken, setAdminRefreshToken] = useState<number>(0);
   const [adSettings, setAdSettings] = useState<AdSettings>(() =>
     cmsService.getAdSettings()
   );
@@ -48,10 +76,13 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() =>
     cmsService.getSavedSession()
   );
-  const [loginModalOpen, setLoginModalOpen] = useState<boolean>(false);
+  const [loginModalOpen, setLoginModalOpen] = useState<boolean>(
+    () => isAdminRoutePath() && !cmsService.getSavedSession()
+  );
 
   // Navigation & reader state
   const [selectedArticleId, setSelectedArticleId] = useState<string | null>(null);
+  const [selectedArticleObj, setSelectedArticleObj] = useState<Article | null>(null);
   const [frontpageCategory, setFrontpageCategory] = useState<
     NewsCategory | 'SEMUA'
   >('SEMUA');
@@ -64,6 +95,19 @@ export default function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('hd_font_size', fontSize);
+    } catch {
+      // Ignore storage errors
+    }
+    if (activeView === 'admin') {
+      delete document.documentElement.dataset.fontSize;
+    } else {
+      document.documentElement.dataset.fontSize = fontSize;
+    }
+  }, [fontSize, activeView]);
 
   // Hydrate runtime Supabase config, auth session, articles & ads_slots
   useEffect(() => {
@@ -84,6 +128,7 @@ export default function App() {
           setCurrentUser(restoredUser);
         }
         setArticles(articlesRes.articles);
+        setArticleStats(articlesRes.stats);
         setAdSettings(adsRes.adSettings);
         const errs = [articlesRes.error, adsRes.error].filter(Boolean);
         setDataError(errs.length > 0 ? errs.join(' • ') : null);
@@ -103,21 +148,38 @@ export default function App() {
     };
   }, []);
 
-  // Support deep-linking via ?artikel=slug
+  // Support deep-linking via ?artikel=slug and /admindialog route
   useEffect(() => {
+    const handlePopState = () => {
+      if (isAdminRoutePath()) {
+        setActiveView('admin');
+        if (!cmsService.getSavedSession()) {
+          setLoginModalOpen(true);
+        }
+      } else {
+        setLoginModalOpen(false);
+        setActiveView('frontpage');
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+
     const params = new URLSearchParams(window.location.search);
     const slug = params.get('artikel');
-    if (slug) {
+    if (slug && !isAdminRoutePath()) {
       cmsService.fetchArticleBySlug(slug).then((found) => {
         if (found && found.status === 'published') {
           setArticles((prev) =>
-            prev.some((a) => a.id === found.id) ? prev : [found, ...prev]
+            prev.some((a) => a.id === found.id) ? prev : sortArticlesByNewest([found, ...prev])
           );
           setSelectedArticleId(found.id);
           setActiveView('article');
         }
       });
     }
+
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
   }, []);
 
   const showToast = (
@@ -130,42 +192,66 @@ export default function App() {
     }, 4000);
   };
 
-  const activeSwipeArticles = articles
-    .filter((a) => a.status === 'published' && a.swipeActive)
-    .sort((a, b) => (a.swipeOrder || 999) - (b.swipeOrder || 999));
+  const publishedArticles = sortArticlesByNewest(
+    articles.filter((a) => a.status === 'published')
+  );
 
-  const publishedArticles = articles.filter((a) => a.status === 'published');
+  const activeSwipeArticles = publishedArticles.filter((a) => a.swipeActive);
+
+  const refreshStatsAndTable = () => {
+    setAdminRefreshToken((t) => t + 1);
+    cmsService
+      .fetchArticleStats()
+      .then((stats) => setArticleStats(stats))
+      .catch(() => {});
+  };
 
   const selectedArticle =
     articles.find((a) => a.id === selectedArticleId) ||
+    selectedArticleObj ||
     publishedArticles[0] ||
     articles[0];
 
+  const navigateToPortal = (category: NewsCategory | 'SEMUA' = 'SEMUA') => {
+    if (isAdminRoutePath()) {
+      window.history.pushState(null, '', '/');
+    }
+    setLoginModalOpen(false);
+    setFrontpageCategory(category);
+    setActiveView('frontpage');
+  };
+
   const handleOpenArticle = (article: Article) => {
     setSelectedArticleId(article.id);
+    setSelectedArticleObj(article);
+    setArticles((prev) =>
+      prev.some((a) => a.id === article.id) ? prev : [article, ...prev]
+    );
     setActiveView('article');
   };
 
   const handleArticleViewed = (articleId: string) => {
+    const knownViews =
+      articles.find((a) => a.id === articleId)?.views ??
+      (selectedArticleObj?.id === articleId ? selectedArticleObj.views : undefined);
     cmsService
-      .incrementArticleViewsAsync(articleId)
-      .then((next) => setArticles(next))
+      .incrementArticleViewsAsync(articleId, knownViews)
+      .then((next) => {
+        if (next.length > 0) {
+          setArticles((prev) => {
+            const updatedMap = new Map(next.map((a) => [a.id, a]));
+            return prev.map((a) => updatedMap.get(a.id) || a);
+          });
+        }
+      })
       .catch(() => {
         // Non-critical analytics error
       });
   };
 
   const handleOpenSwipe = (articleId?: string) => {
-    setSwipeStartArticleId(articleId || activeSwipeArticles[0]?.id || null);
+    setSwipeStartArticleId(articleId || null);
     setActiveView('swipe');
-  };
-
-  const handleOpenAuthOrAdmin = () => {
-    if (currentUser) {
-      setActiveView('admin');
-    } else {
-      setLoginModalOpen(true);
-    }
   };
 
   const handleShareArticle = async (title: string) => {
@@ -181,17 +267,14 @@ export default function App() {
   // CMS CRUD Handlers (re-throw errors so calling forms keep user input and display inline errors)
   const handleApproveAndPublish = async (id: string, note: string) => {
     try {
-      const { articles: next, syncedToSupabase } =
+      const { articles: next } =
         await cmsService.updateArticleStatusAsync(id, 'published', {
           editorNote: note,
           publishedAt: 'Baru Tayang',
         });
       setArticles(next);
-      showToast(
-        syncedToSupabase
-          ? 'Naskah disetujui, tersimpan ke Supabase & tayang di Portal!'
-          : 'Naskah disetujui dan langsung tayang di Portal & Mode Swipe Berita!'
-      );
+      refreshStatsAndTable();
+      showToast('Naskah disetujui dan langsung tayang di Portal & Mode Swipe Berita!');
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Gagal menyetujui naskah.';
@@ -211,6 +294,7 @@ export default function App() {
         }
       );
       setArticles(next);
+      refreshStatsAndTable();
       showToast('Naskah dikembalikan ke wartawan dengan catatan revisi.');
     } catch (err) {
       const msg =
@@ -227,6 +311,7 @@ export default function App() {
         'pending_review'
       );
       setArticles(next);
+      refreshStatsAndTable();
       showToast('Naskah dikirim kembali ke antrean review redaktur.');
     } catch (err) {
       const msg =
@@ -252,6 +337,7 @@ export default function App() {
         }
       );
       setArticles(next);
+      refreshStatsAndTable();
       showToast(
         `Naskah dijadwalkan tayang pada ${scheduledAt.replace('T', ' ')}.`
       );
@@ -267,7 +353,8 @@ export default function App() {
     id: string,
     field: keyof Article['checklist']
   ) => {
-    const target = articles.find((a) => a.id === id);
+    const target =
+      articles.find((a) => a.id === id) || (await cmsService.fetchArticleById(id));
     if (!target) return;
     try {
       const { articles: next } = await cmsService.updateArticleAsync(id, {
@@ -277,6 +364,7 @@ export default function App() {
         },
       });
       setArticles(next);
+      refreshStatsAndTable();
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Gagal memperbarui checklist.';
@@ -292,25 +380,22 @@ export default function App() {
   ) => {
     try {
       if (editingId) {
-        const { articles: next, syncedToSupabase } =
+        const { articles: next } =
           await cmsService.updateArticleAsync(editingId, payload, thumbnailFiles);
         setArticles(next);
-        showToast(
-          syncedToSupabase
-            ? 'Perubahan artikel tersimpan ke Supabase.'
-            : 'Perubahan artikel berhasil disimpan ke penyimpanan lokal.'
-        );
+        refreshStatsAndTable();
+        showToast('Perubahan artikel berhasil disimpan.');
       } else {
-        const { articles: next, syncedToSupabase } =
+        const { articles: next } =
           await cmsService.createArticleAsync(payload, thumbnailFiles);
         setArticles(next);
-        const suffix = syncedToSupabase ? ' (Tersinkron ke Supabase)' : '';
+        refreshStatsAndTable();
         showToast(
           payload.status === 'published'
-            ? `Artikel baru berhasil diterbitkan ke Portal & Swipe Berita!${suffix}`
+            ? 'Artikel baru berhasil diterbitkan ke Portal & Swipe Berita!'
             : payload.status === 'draft'
-            ? `Draft artikel berhasil disimpan.${suffix}`
-            : `Artikel baru berhasil dikirim ke Antrean Review Redaksi.${suffix}`
+            ? 'Draft artikel berhasil disimpan.'
+            : 'Artikel baru berhasil dikirim ke Antrean Review Redaksi.'
         );
       }
     } catch (err) {
@@ -327,8 +412,10 @@ export default function App() {
     try {
       const next = await cmsService.deleteArticleAsync(id);
       setArticles(next);
+      refreshStatsAndTable();
       if (selectedArticleId === id) {
         setSelectedArticleId(null);
+        setSelectedArticleObj(null);
       }
       showToast('Artikel telah dihapus dari penyimpanan.');
     } catch (err) {
@@ -393,14 +480,33 @@ export default function App() {
     try {
       const saved = await cmsService.addSponsorBannerAsync(banner, bannerFile);
       setAdSettings(saved);
-      showToast(
-        `Banner sponsor "${banner.clientName}" aktif di posisi ${banner.position.toUpperCase()}.`
-      );
+      const posLabel =
+        banner.position === 'header'
+          ? 'Horizontal Banner (Header)'
+          : banner.position === 'sidebar'
+          ? 'Vertikal Banner (Sidebar)'
+          : 'Mode Swipe';
+      showToast(`Banner sponsor ditambahkan ke ${posLabel}.`);
     } catch (err) {
       const msg =
         err instanceof Error
           ? err.message
-          : 'Gagal mengunggah gambar banner sponsor.';
+          : 'Gagal menambahkan banner sponsor.';
+      showToast(msg, 'error');
+      throw err;
+    }
+  };
+
+  const handleReorderSponsor = async (id: string, direction: 'up' | 'down') => {
+    try {
+      const saved = await cmsService.reorderSponsorBannerAsync(id, direction);
+      setAdSettings(saved);
+      showToast('Urutan banner sponsor diperbarui.');
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengubah urutan banner sponsor.';
       showToast(msg, 'error');
       throw err;
     }
@@ -475,14 +581,15 @@ export default function App() {
       {activeView === 'frontpage' && (
         <FrontpageView
           articles={articles}
+          articleStats={articleStats}
           adSettings={adSettings}
           isLoadingData={isLoadingData}
           darkMode={darkMode}
-          currentUser={currentUser}
+          fontSize={fontSize}
           initialCategory={frontpageCategory}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
+          onChangeFontSize={setFontSize}
           onOpenSwipe={handleOpenSwipe}
-          onOpenAdmin={handleOpenAuthOrAdmin}
           onSelectArticle={handleOpenArticle}
           onOpenInfoModal={(type) => setInfoModal(type)}
         />
@@ -495,15 +602,14 @@ export default function App() {
           allArticles={articles}
           adSettings={adSettings}
           darkMode={darkMode}
-          currentUser={currentUser}
+          fontSize={fontSize}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
+          onChangeFontSize={setFontSize}
           onBackHome={(cat) => {
-            setFrontpageCategory(cat || 'SEMUA');
-            setActiveView('frontpage');
+            navigateToPortal(cat || 'SEMUA');
           }}
           onSelectArticle={handleOpenArticle}
           onOpenSwipe={handleOpenSwipe}
-          onOpenAuthOrAdmin={handleOpenAuthOrAdmin}
           onNotify={(msg) => showToast(msg)}
           onArticleViewed={handleArticleViewed}
         />
@@ -517,19 +623,22 @@ export default function App() {
               ? activeSwipeArticles
               : publishedArticles
           }
+          articleStats={articleStats}
           adSettings={adSettings}
           initialArticleId={swipeStartArticleId}
-          onClose={() => setActiveView('frontpage')}
+          onClose={() => navigateToPortal(frontpageCategory)}
           onReadFullArticle={handleOpenArticle}
           onShare={handleShareArticle}
         />
       )}
 
-      {/* 4. Dashboard Admin & Ruang Redaksi (Role-Protected CMS) */}
+      {/* 4. Dashboard Admin & Ruang Redaksi (/admindialog, Role-Protected CMS) */}
       {activeView === 'admin' && currentUser && (
         <AdminDashboardView
           currentUser={currentUser}
           articles={articles}
+          articleStats={articleStats}
+          refreshToken={adminRefreshToken}
           adSettings={adSettings}
           isLoadingData={isLoadingData}
           darkMode={darkMode}
@@ -537,12 +646,11 @@ export default function App() {
           onLogout={() => {
             cmsService.signOutEditorialAsync();
             setCurrentUser(null);
-            setActiveView('frontpage');
+            navigateToPortal('SEMUA');
             showToast('Anda telah keluar dari Ruang Redaksi.');
           }}
           onPreviewPortal={() => {
-            setFrontpageCategory('SEMUA');
-            setActiveView('frontpage');
+            navigateToPortal('SEMUA');
           }}
           onApproveAndPublish={handleApproveAndPublish}
           onReturnToReporter={handleReturnToReporter}
@@ -555,6 +663,7 @@ export default function App() {
           onUpdateSwipe={handleUpdateSwipe}
           onSaveAdSettings={handleSaveAdSettings}
           onAddSponsor={handleAddSponsor}
+          onReorderSponsor={handleReorderSponsor}
           onToggleSponsor={handleToggleSponsor}
           onDeleteSponsor={handleDeleteSponsor}
           onClearLocalData={handleClearLocalData}
@@ -562,20 +671,51 @@ export default function App() {
         />
       )}
 
+      {/* Gerbang Login Khusus /admindialog ketika belum masuk */}
+      {activeView === 'admin' && !currentUser && (
+        <div className="flex min-h-screen flex-col items-center justify-center bg-[#FAFAFA] dark:bg-[#0B0F19] p-6 text-center">
+          <div className="w-full max-w-md rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] p-8 shadow-sm space-y-5">
+            <div className="flex justify-center">
+              <BrandLogo size="md" />
+            </div>
+            <div>
+              <h1 className="font-editorial text-2xl font-bold text-neutral-900 dark:text-white">
+                Ruang Redaksi Harian Dialog
+              </h1>
+              <p className="mt-2 text-xs leading-relaxed text-neutral-500 dark:text-neutral-400">
+                Halaman khusus redaksi. Silakan masuk dengan akun redaksi terdaftar untuk mengelola berita dan iklan.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => setLoginModalOpen(true)}
+                className="w-full rounded-xl bg-[#C81E1E] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#991B1B] transition-colors cursor-pointer"
+              >
+                Buka Form Masuk Redaksi
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateToPortal('SEMUA')}
+                className="w-full rounded-xl border border-neutral-200 dark:border-neutral-700 px-5 py-2.5 text-xs font-semibold text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
+              >
+                Kembali ke Portal Berita
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Editorial Login Modal */}
       <LoginModal
         isOpen={loginModalOpen}
         onClose={() => setLoginModalOpen(false)}
-        onLogin={(user, syncedToSupabase) => {
+        onLogin={(user) => {
           cmsService.saveSession(user);
           setCurrentUser(user);
           setLoginModalOpen(false);
           setActiveView('admin');
-          showToast(
-            syncedToSupabase
-              ? `Terautentikasi ke Supabase sebagai ${user.name} (${user.title}).`
-              : `Masuk Mode Lokal sebagai ${user.name} (${user.title}) — Anon Key Supabase belum terpasang.`
-          );
+          showToast(`Selamat datang di Ruang Redaksi, ${user.name} (${user.title}).`);
         }}
       />
 

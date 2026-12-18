@@ -14,22 +14,15 @@ import {
   Trash2,
   Sun,
   Moon,
-  Database,
-  CheckCircle2,
-  AlertTriangle,
-  RefreshCw,
-  Copy,
-  X,
 } from 'lucide-react';
 import {
   AdSettings,
   AdminMenu,
   Article,
+  ArticleStats,
   AuthUser,
   SponsorBanner,
 } from '../types/news';
-import { isSupabaseActive } from '../lib/supabase';
-import { cmsService, SupabaseDiagnostics } from '../services/cmsService';
 import { ApprovalQueuePanel } from './admin/ApprovalQueuePanel';
 import { ArticleEditorPanel } from './admin/ArticleEditorPanel';
 import { SwipeManagerPanel } from './admin/SwipeManagerPanel';
@@ -40,6 +33,8 @@ import { BrandLogo } from './BrandLogo';
 interface AdminDashboardViewProps {
   currentUser: AuthUser;
   articles: Article[];
+  articleStats?: ArticleStats;
+  refreshToken?: number;
   adSettings: AdSettings;
   isLoadingData?: boolean;
   darkMode: boolean;
@@ -67,6 +62,7 @@ interface AdminDashboardViewProps {
     banner: Omit<SponsorBanner, 'id'>,
     bannerFile?: File | null
   ) => Promise<void>;
+  onReorderSponsor: (id: string, direction: 'up' | 'down') => Promise<void>;
   onToggleSponsor: (id: string, active: boolean) => Promise<void>;
   onDeleteSponsor: (id: string) => Promise<void>;
   onClearLocalData: () => void;
@@ -82,6 +78,8 @@ const ROLE_LABELS = {
 export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   currentUser,
   articles,
+  articleStats,
+  refreshToken = 0,
   adSettings,
   isLoadingData = false,
   darkMode,
@@ -99,6 +97,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   onUpdateSwipe,
   onSaveAdSettings,
   onAddSponsor,
+  onReorderSponsor,
   onToggleSponsor,
   onDeleteSponsor,
   onClearLocalData,
@@ -109,42 +108,27 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [activeMenu, setActiveMenu] = useState<AdminMenu>(defaultMenu);
   const [editingArticle, setEditingArticle] = useState<Article | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
-  const [diagOpen, setDiagOpen] = useState(false);
-  const [diagLoading, setDiagLoading] = useState(false);
-  const [diagnostics, setDiagnostics] = useState<SupabaseDiagnostics | null>(null);
-  const supabaseConnected = isSupabaseActive();
 
-  useEffect(() => {
-    cmsService
-      .checkSupabaseHealthAsync()
-      .then((res) => setDiagnostics(res))
-      .catch(() => {});
-  }, [currentUser.id]);
-
-  const runDiagnostics = async () => {
-    setDiagOpen(true);
-    setDiagLoading(true);
-    try {
-      const res = await cmsService.checkSupabaseHealthAsync();
-      setDiagnostics(res);
-    } finally {
-      setDiagLoading(false);
-    }
-  };
-
-  const publishedCount = articles.filter((a) => a.status === 'published').length;
-  const pendingCount = articles.filter(
-    (a) => a.status === 'pending_review' || a.status === 'rejected'
-  ).length;
-  const activeSwipeCount = articles.filter(
-    (a) => a.status === 'published' && a.swipeActive
-  ).length;
+  const hasDbStats = Boolean(articleStats && articleStats.total > 0);
+  const totalArticleCount = hasDbStats ? articleStats!.total : articles.length;
+  const publishedCount = hasDbStats
+    ? articleStats!.published
+    : articles.filter((a) => a.status === 'published').length;
+  const pendingCount = hasDbStats
+    ? articleStats!.pending + articleStats!.rejected
+    : articles.filter(
+        (a) => a.status === 'pending_review' || a.status === 'rejected'
+      ).length;
+  const draftCount = hasDbStats
+    ? articleStats!.draft
+    : articles.filter((a) => a.status === 'draft').length;
+  const activeSwipeCount = hasDbStats
+    ? articleStats!.swipeActive
+    : articles.filter((a) => a.status === 'published' && a.swipeActive).length;
   const totalViews = articles.reduce((sum, a) => sum + (a.views || 0), 0);
   const activeAdSlotsCount =
-    (adSettings.headerSlotActive ? 1 : 0) +
-    (adSettings.sidebarSlotActive ? 1 : 0) +
-    (adSettings.inArticleSlotActive ? 1 : 0) +
-    adSettings.sponsorBanners.filter((b) => b.active).length;
+    adSettings.sponsorBanners.filter((b) => b.active).length +
+    (adSettings.autoAdsEnabled ? 1 : 0);
 
   const allMenuItems: {
     id: AdminMenu;
@@ -177,7 +161,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     {
       id: 'ig-generator',
       label: 'Generator Artikel ke IG Post',
-      desc: 'Gemini AI & export PNG 4:5',
+      desc: 'Desain carousel & export PNG 4:5',
       icon: <Instagram className="h-4 w-4 shrink-0" />,
       roles: ['redaktur', 'super_admin'],
     },
@@ -204,18 +188,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     {
       label: 'Artikel Tayang (Published)',
       value: publishedCount.toLocaleString('id-ID'),
-      sub: `Total ${articles.length} naskah tersimpan`,
+      sub: `Total ${totalArticleCount.toLocaleString('id-ID')} naskah tersimpan`,
       icon: <Newspaper className="h-4 w-4 text-[#C81E1E]" />,
     },
     {
       label: 'Antrean Review / Revisi',
-      value: String(pendingCount),
-      sub: `${articles.filter((a) => a.status === 'draft').length} draft tersimpan`,
+      value: pendingCount.toLocaleString('id-ID'),
+      sub: `${draftCount.toLocaleString('id-ID')} draft tersimpan`,
       icon: <Clock className="h-4 w-4 text-[#F97316]" />,
     },
     {
       label: 'Slide Swipe Berita Aktif',
-      value: String(activeSwipeCount),
+      value: activeSwipeCount.toLocaleString('id-ID'),
       sub: `Iklan tiap ${adSettings.swipeAdFrequency} slide`,
       icon: <Smartphone className="h-4 w-4 text-emerald-600" />,
     },
@@ -278,34 +262,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </div>
 
           <div className="mt-6 space-y-3">
-            {/* Live Supabase Status Badge */}
-            <div
-              className={`rounded-xl border p-3 text-xs ${
-                supabaseConnected
-                  ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50/80 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
-                  : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 font-bold">
-                  <Database className="h-3.5 w-3.5 shrink-0" />
-                  {supabaseConnected ? 'Supabase Aktif' : 'Mode Lokal (Offline DB)'}
-                </span>
-                <button
-                  type="button"
-                  onClick={runDiagnostics}
-                  className="rounded px-2 py-0.5 text-[11px] font-bold underline hover:opacity-80 cursor-pointer"
-                >
-                  Cek Status
-                </button>
-              </div>
-              <p className="mt-1 text-[11px] opacity-90 leading-snug">
-                {supabaseConnected
-                  ? 'Data artikel, iklan & auth terhubung ke project Supabase.'
-                  : 'VITE_SUPABASE_ANON_KEY belum terpasang di Secrets/Environment.'}
-              </p>
-            </div>
-
             <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/60 p-4 space-y-3">
               <div>
                 <p className="text-xs font-bold text-neutral-900 dark:text-white">
@@ -401,67 +357,37 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </div>
           </div>
 
-          {(!supabaseConnected ||
-            (diagnostics &&
-              diagnostics.configured &&
-              !diagnostics.authenticatedUserEmail)) && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs text-amber-900 dark:text-amber-200">
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                <div>
-                  {!supabaseConnected ? (
-                    <p>
-                      <strong>Mode Offline Browser:</strong> Environment variable{' '}
-                      <code className="font-mono font-semibold">VITE_SUPABASE_ANON_KEY</code>{' '}
-                      belum terpasang di Vercel/Secrets (jangan lupa <strong>Redeploy</strong> setelah menambahkan env).
-                      Artikel baru belum dikirim ke Supabase.
-                    </p>
-                  ) : (
-                    <p>
-                      <strong>Sesi Supabase Auth Belum Aktif:</strong> Anda saat ini login secara lokal.
-                      Agar penyimpanan ke tabel Supabase tidak ditolak RLS, klik <strong>Keluar Ruang Redaksi</strong> lalu daftar/masuk ulang lewat Supabase Auth.
-                    </p>
-                  )}
+          {/* 4 Real Computed KPI Stat Cards — Hanya di halaman utama dashboard admin */}
+          {activeMenu === 'approval' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              {stats.map((st) => (
+                <div
+                  key={st.label}
+                  className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] p-4"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                      {st.label}
+                    </span>
+                    {st.icon}
+                  </div>
+                  <p className="mt-2 font-mono-tabular text-2xl font-bold text-neutral-900 dark:text-white">
+                    {st.value}
+                  </p>
+                  <p className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">
+                    {st.sub}
+                  </p>
                 </div>
-              </div>
-              <button
-                type="button"
-                onClick={runDiagnostics}
-                className="shrink-0 rounded-lg border border-amber-400/60 bg-white/80 dark:bg-neutral-900 px-3 py-1.5 text-xs font-bold hover:bg-white cursor-pointer"
-              >
-                Cek Diagnostik
-              </button>
+              ))}
             </div>
           )}
-
-          {/* 4 Real Computed KPI Stat Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-            {stats.map((st) => (
-              <div
-                key={st.label}
-                className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] p-4"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
-                    {st.label}
-                  </span>
-                  {st.icon}
-                </div>
-                <p className="mt-2 font-mono-tabular text-2xl font-bold text-neutral-900 dark:text-white">
-                  {st.value}
-                </p>
-                <p className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">
-                  {st.sub}
-                </p>
-              </div>
-            ))}
-          </div>
 
           {activeMenu === 'approval' && (
             <ApprovalQueuePanel
               articles={articles}
               userRole={currentUser.role}
               isLoadingData={isLoadingData}
+              refreshToken={refreshToken}
               onCreateNew={() => {
                 setEditingArticle(null);
                 setActiveMenu('editor');
@@ -510,6 +436,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               adSettings={adSettings}
               onSaveAdSettings={onSaveAdSettings}
               onAddSponsor={onAddSponsor}
+              onReorderSponsor={onReorderSponsor}
               onToggleSponsor={onToggleSponsor}
               onDeleteSponsor={onDeleteSponsor}
               onNotify={onNotify}
@@ -517,147 +444,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           )}
         </div>
       </div>
-
-      {/* Modal Diagnostik Koneksi Supabase */}
-      {diagOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
-          onClick={() => setDiagOpen(false)}
-        >
-          <div
-            className="w-full max-w-lg rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] p-6 shadow-2xl space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-neutral-200 dark:border-neutral-800 pb-3">
-              <div className="flex items-center gap-2">
-                <Database className="h-5 w-5 text-[#C81E1E]" />
-                <h3 className="font-editorial text-lg font-bold">
-                  Diagnostik Koneksi Supabase
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDiagOpen(false)}
-                aria-label="Tutup"
-                className="rounded-lg p-1.5 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {diagLoading || !diagnostics ? (
-              <div className="flex items-center gap-2 py-8 justify-center text-xs text-neutral-500">
-                <RefreshCw className="h-4 w-4 animate-spin" />
-                <span>Memeriksa koneksi Supabase Auth, tabel, dan bucket...</span>
-              </div>
-            ) : (
-              <div className="space-y-3 text-xs">
-                <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/50 p-3 space-y-1">
-                  <p>
-                    <span className="font-semibold">Project URL:</span>{' '}
-                    <span className="font-mono">{diagnostics.supabaseUrl}</span>
-                  </p>
-                  <p>
-                    <span className="font-semibold">Status Kunci Anon:</span>{' '}
-                    {diagnostics.configured ? (
-                      <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                        Terpasang
-                      </span>
-                    ) : (
-                      <span className="font-bold text-rose-600 dark:text-rose-400">
-                        Belum Terpasang (VITE_SUPABASE_ANON_KEY / SUPABASE_ANON_KEY kosong)
-                      </span>
-                    )}
-                  </p>
-                  <p>
-                    <span className="font-semibold">Sesi Supabase Auth:</span>{' '}
-                    {diagnostics.authenticatedUserEmail ? (
-                      <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                        Aktif ({diagnostics.authenticatedUserEmail})
-                      </span>
-                    ) : (
-                      <span className="text-amber-600 dark:text-amber-400">
-                        Belum login via Supabase Auth
-                      </span>
-                    )}
-                  </p>
-                </div>
-
-                <div className="space-y-2">
-                  {(
-                    [
-                      ['Tabel articles', diagnostics.tables.articles],
-                      ['Tabel ads_slots', diagnostics.tables.ads_slots],
-                      ['Tabel profiles', diagnostics.tables.profiles],
-                      ['Storage news-media', diagnostics.tables.storage_news_media],
-                    ] as const
-                  ).map(([label, status]) => (
-                    <div
-                      key={label}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-neutral-200 dark:border-neutral-800 px-3 py-2"
-                    >
-                      <span className="font-semibold">{label}</span>
-                      <span
-                        className={`flex items-center gap-1 text-right ${
-                          status.ok
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-rose-600 dark:text-rose-400'
-                        }`}
-                      >
-                        {status.ok ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                        ) : (
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                        )}
-                        <span>{status.detail}</span>
-                      </span>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/50 p-3 text-[11px] text-neutral-600 dark:text-neutral-300 space-y-1.5">
-                  <p className="font-bold text-neutral-800 dark:text-neutral-100">
-                    Langkah jika status belum hijau semua:
-                  </p>
-                  <p>
-                    1. Tambahkan <code className="font-mono font-semibold">VITE_SUPABASE_ANON_KEY</code> (atau{' '}
-                    <code className="font-mono font-semibold">SUPABASE_ANON_KEY</code>) di panel{' '}
-                    <strong>Secrets</strong> AI Studio lalu restart dev server.
-                  </p>
-                  <p>
-                    2. Jalankan SQL dari file <code className="font-mono font-semibold">supabase/schema.sql</code> di{' '}
-                    <strong>SQL Editor</strong> Supabase Dashboard.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            <div className="flex items-center justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={runDiagnostics}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 px-3 py-1.5 text-xs font-semibold hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                <span>Uji Ulang</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard
-                    .writeText('VITE_SUPABASE_ANON_KEY')
-                    .then(() => onNotify('Nama variabel VITE_SUPABASE_ANON_KEY disalin.'))
-                    .catch(() => {});
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#111827] dark:bg-[#C81E1E] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
-              >
-                <Copy className="h-3.5 w-3.5" />
-                <span>Salin Nama Secret</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

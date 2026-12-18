@@ -157,14 +157,12 @@ export async function uploadNewsImage(
       });
 
     if (uploadError) {
-      throw new Error(
-        `Gagal mengunggah gambar ke Supabase Storage (bucket news-media): ${uploadError.message}`
-      );
+      throw new Error(`Gagal mengunggah gambar: ${uploadError.message}`);
     }
 
     const { data } = client.storage.from('news-media').getPublicUrl(filePath);
     if (!data?.publicUrl) {
-      throw new Error('Gagal mendapatkan public URL gambar dari Supabase Storage.');
+      throw new Error('Gagal mendapatkan URL gambar setelah mengunggah.');
     }
 
     return { url: data.publicUrl, source: 'supabase' };

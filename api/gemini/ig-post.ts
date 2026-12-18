@@ -19,8 +19,8 @@ export default async function handler(req: VercelReq, res: VercelRes) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     res.status(503).json({
-      error: 'GEMINI_API_KEY_NOT_CONFIGURED',
-      message: 'GEMINI_API_KEY belum dikonfigurasi pada environment server.',
+      error: 'SERVICE_NOT_CONFIGURED',
+      message: 'Layanan generator otomatis belum dikonfigurasi pada server.',
     });
     return;
   }
@@ -101,8 +101,8 @@ Ketentuan:
     const rawText = (response.text ?? '').trim();
     if (!rawText) {
       res.status(502).json({
-        error: 'EMPTY_AI_RESPONSE',
-        message: 'Model Gemini tidak mengembalikan respons.',
+        error: 'EMPTY_GENERATOR_RESPONSE',
+        message: 'Layanan generator otomatis tidak mengembalikan respons.',
       });
       return;
     }
@@ -120,12 +120,10 @@ Ketentuan:
         ? parsed.hashtags.map(String)
         : [],
     });
-  } catch (err: unknown) {
-    const message =
-      err instanceof Error ? err.message : 'Gagal menghubungi layanan Gemini API.';
+  } catch {
     res.status(502).json({
-      error: 'GEMINI_UPSTREAM_ERROR',
-      message,
+      error: 'GENERATOR_UPSTREAM_ERROR',
+      message: 'Gagal memproses generator konten otomatis.',
     });
   }
 }

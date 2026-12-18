@@ -1,6 +1,8 @@
 import {
+  CATEGORY_OR_FILTERS,
   DEFAULT_AD_SETTINGS,
   NEWS_CATEGORIES,
+  normalizeCategory,
   ROLE_DEFAULT_TITLES,
 } from '../data/editorialConfig';
 import {
@@ -14,6 +16,7 @@ import {
   AdSettings,
   Article,
   ArticleChecklist,
+  ArticleStats,
   ArticleStatus,
   AuthUser,
   IgGeneratedContent,
@@ -21,6 +24,10 @@ import {
   SponsorBanner,
   UserRole,
 } from '../types/news';
+import {
+  isSponsorActiveNow,
+  parseYouTubeInfo,
+} from '../utils/sponsorUtils';
 
 export const storageBackend = {
   isSupabaseReady: () => isSupabaseActive(),
@@ -45,6 +52,7 @@ const AD_SLOT_NAMES = {
   SIDEBAR: 'sidebar_square',
   IN_ARTICLE: 'in_article',
   SWIPE: 'swipe_interstitial',
+  SPONSOR_LIST: 'sponsor_banners_v1',
 } as const;
 
 export interface SupabaseDiagnostics {
@@ -79,6 +87,55 @@ function safeWriteStorage<T>(key: string, value: T): void {
       'Kapasitas penyimpanan browser (localStorage) penuh. Perkecil ukuran gambar atau hubungkan Supabase.'
     );
   }
+}
+
+function safeCacheArticles(items: Article[]): void {
+  try {
+    const trimmed = sortArticlesByNewest(items).slice(0, 80);
+    window.localStorage.setItem(STORAGE_KEYS.ARTICLES, JSON.stringify(trimmed));
+  } catch {
+    // Non-fatal: cache overflow should never block Supabase datasets
+  }
+}
+
+function sanitizePostgrestQuery(raw: string): string {
+  return raw.replace(/[,()*%"'\\]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+export function createEmptyArticleStats(): ArticleStats {
+  const categoryCounts = {} as Record<NewsCategory, number>;
+  for (const cat of NEWS_CATEGORIES) {
+    categoryCounts[cat] = 0;
+  }
+  return {
+    total: 0,
+    published: 0,
+    pending: 0,
+    draft: 0,
+    rejected: 0,
+    swipeActive: 0,
+    categoryCounts,
+  };
+}
+
+function computeLocalStats(items: Article[]): ArticleStats {
+  const stats = createEmptyArticleStats();
+  stats.total = items.length;
+  for (const art of items) {
+    if (art.status === 'published') {
+      stats.published += 1;
+      if (art.swipeActive) stats.swipeActive += 1;
+      stats.categoryCounts[art.category] =
+        (stats.categoryCounts[art.category] || 0) + 1;
+    } else if (art.status === 'pending_review') {
+      stats.pending += 1;
+    } else if (art.status === 'draft') {
+      stats.draft += 1;
+    } else if (art.status === 'rejected') {
+      stats.rejected += 1;
+    }
+  }
+  return stats;
 }
 
 export function slugifyTitle(title: string): string {
@@ -116,7 +173,7 @@ function formatSupabaseError(
     /row-level security/i.test(raw) ||
     /permission denied/i.test(raw)
   ) {
-    return `${context} ditolak oleh RLS Supabase (${raw}). Pastikan Anda sudah login dengan akun Supabase Auth yang aktif dan jalankan policy pada supabase/schema.sql.`;
+    return `${context} ditolak oleh izin akses server. Pastikan Anda sudah login dengan akun redaksi yang aktif.`;
   }
   if (
     code === 'PGRST205' ||
@@ -124,10 +181,10 @@ function formatSupabaseError(
     /relation .* does not exist/i.test(raw) ||
     /Could not find the table/i.test(raw)
   ) {
-    return `${context}: Tabel belum dibuat di Supabase (${raw}). Jalankan script supabase/schema.sql di SQL Editor Supabase.`;
+    return `${context}: Tabel data belum tersedia.`;
   }
   if (/Invalid API key|JWT|No API key/i.test(raw)) {
-    return `${context}: Anon Key Supabase tidak valid atau sesi kedaluwarsa (${raw}).`;
+    return `${context}: Sesi autentikasi tidak valid atau telah kedaluwarsa.`;
   }
   return `${context}: ${raw}`;
 }
@@ -142,19 +199,51 @@ function extractMissingColumnName(message: string): string | null {
   return null;
 }
 
+function resolveTimestampMs(...values: unknown[]): number {
+  for (const val of values) {
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      return val;
+    }
+    if (typeof val === 'string' && val.trim()) {
+      const parsed = Date.parse(val);
+      if (!Number.isNaN(parsed)) {
+        return parsed;
+      }
+    }
+  }
+  return 0;
+}
+
+export function sortArticlesByNewest<T extends Pick<Article, 'publishedTimestamp' | 'updatedAt'>>(
+  items: T[]
+): T[] {
+  return [...items].sort((a, b) => {
+    const tsB = b.publishedTimestamp || resolveTimestampMs(b.updatedAt);
+    const tsA = a.publishedTimestamp || resolveTimestampMs(a.updatedAt);
+    return tsB - tsA;
+  });
+}
+
 function formatPublishedLabel(rawValue: unknown, status: ArticleStatus): string {
   if (typeof rawValue === 'string' && rawValue.trim()) {
     const parsed = Date.parse(rawValue);
     if (!Number.isNaN(parsed) && /^\d{4}-\d{2}-\d{2}/.test(rawValue)) {
       const date = new Date(parsed);
-      const formatted = new Intl.DateTimeFormat('id-ID', {
+      const datePart = new Intl.DateTimeFormat('id-ID', {
+        timeZone: 'Asia/Jakarta',
         day: '2-digit',
         month: 'short',
         year: 'numeric',
+      }).format(date);
+      const timePart = new Intl.DateTimeFormat('id-ID', {
+        timeZone: 'Asia/Jakarta',
         hour: '2-digit',
         minute: '2-digit',
-      }).format(date);
-      return `${formatted} WIB`;
+        hour12: false,
+      })
+        .format(date)
+        .replace(/\./g, ':');
+      return `${datePart}, ${timePart} WIB`;
     }
     return rawValue;
   }
@@ -182,14 +271,6 @@ function normalizeStringArray(value: unknown, fallback: string[] = []): string[]
     }
   }
   return fallback;
-}
-
-function normalizeCategory(value: unknown): NewsCategory {
-  if (typeof value === 'string') {
-    const upper = value.toUpperCase() as NewsCategory;
-    if (NEWS_CATEGORIES.includes(upper)) return upper;
-  }
-  return 'NASIONAL';
 }
 
 function normalizeStatus(value: unknown): ArticleStatus {
@@ -237,21 +318,37 @@ function mapRowToArticle(row: SupabaseRow): Article {
       ? contentArr
       : normalizeStringArray(row.body, []);
 
+  const publishedTs = resolveTimestampMs(
+    row.published_at ?? row.publishedAt,
+    row.created_at ?? row.createdAt,
+    row.updated_at ?? row.updatedAt
+  );
+
+  const rawAuthor = String(row.author ?? row.author_name ?? '').trim();
+  const normalizedAuthor =
+    !rawAuthor || rawAuthor.toLowerCase() === 'dialog'
+      ? 'Harian Dialog'
+      : rawAuthor;
+
   return {
     id: String(row.id ?? ''),
     slug: String(row.slug ?? slugifyTitle(String(row.title ?? ''))),
     title: String(row.title ?? ''),
     category: normalizeCategory(row.category),
     status,
-    author: String(row.author ?? row.author_name ?? ''),
+    author: normalizedAuthor,
     authorRole: String(row.author_role ?? row.authorRole ?? 'Redaksi'),
-    publishedAt: formatPublishedLabel(row.published_at ?? row.publishedAt, status),
+    publishedAt: formatPublishedLabel(
+      row.published_at ?? row.publishedAt ?? row.created_at ?? row.updated_at,
+      status
+    ),
+    publishedTimestamp: publishedTs,
     updatedAt: String(row.updated_at ?? row.updatedAt ?? new Date().toISOString()),
     scheduledAt:
       typeof (row.scheduled_at ?? row.scheduledAt) === 'string'
         ? String(row.scheduled_at ?? row.scheduledAt)
         : undefined,
-    readTime: String(row.read_time ?? row.readTime ?? '1 mnt baca'),
+    readTime: String(row.read_time ?? row.readTime ?? ''),
     views: Number(row.views ?? 0),
     imageUrl: combinedImages[0] ?? null,
     imageUrls: combinedImages,
@@ -478,7 +575,8 @@ function mapAdsSlotRowsToSettings(
     sponsorBanners: [],
   };
 
-  const syncedSponsors: SponsorBanner[] = [];
+  let parsedSponsorList: SponsorBanner[] | null = null;
+  const legacySponsors: SponsorBanner[] = [];
 
   for (const row of rows) {
     const slotName = String(row.slot_name ?? row.slot_key ?? row.id ?? '');
@@ -494,14 +592,52 @@ function mapAdsSlotRowsToSettings(
         ? sanitizeHttpUrl(row.target_url)
         : '';
 
-    if (slotName === AD_SLOT_NAMES.HEADER) {
+    if (slotName === AD_SLOT_NAMES.SPONSOR_LIST) {
+      if (adsenseCode.trim()) {
+        try {
+          const parsed = JSON.parse(adsenseCode);
+          if (Array.isArray(parsed)) {
+            parsedSponsorList = parsed
+              .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+              .map((item, idx) => {
+                const pos =
+                  item.position === 'sidebar' || item.position === 'swipe'
+                    ? item.position
+                    : 'header';
+                const ytUrl = typeof item.youtubeUrl === 'string' ? item.youtubeUrl.trim() : '';
+                const imgUrl = typeof item.imageUrl === 'string' ? item.imageUrl.trim() : '';
+                const mediaType: 'image' | 'youtube' =
+                  item.mediaType === 'youtube' || Boolean(parseYouTubeInfo(ytUrl))
+                    ? 'youtube'
+                    : 'image';
+                return {
+                  id: typeof item.id === 'string' && item.id ? item.id : `sp-${idx}-${Date.now()}`,
+                  title: typeof item.title === 'string' ? item.title : '',
+                  clientName: typeof item.clientName === 'string' ? item.clientName : '',
+                  mediaType,
+                  imageUrl: imgUrl,
+                  youtubeUrl: ytUrl,
+                  targetUrl: typeof item.targetUrl === 'string' ? sanitizeHttpUrl(item.targetUrl) : '',
+                  position: pos,
+                  startDate: typeof item.startDate === 'string' ? item.startDate : '',
+                  endDate: typeof item.endDate === 'string' ? item.endDate : '',
+                  active: typeof item.active === 'boolean' ? item.active : true,
+                };
+              });
+          }
+        } catch {
+          // Ignore malformed JSON and fall back to legacy rows
+        }
+      }
+    } else if (slotName === AD_SLOT_NAMES.HEADER) {
       next.headerSlotActive = isActive;
       next.headerScript = adsenseCode;
       if (adType === 'sponsor' && (bannerImageUrl || targetUrl)) {
-        syncedSponsors.push({
+        legacySponsors.push({
           id: `sp-header-${String(row.id ?? '1')}`,
-          title: String(row.title ?? 'Sponsor Header'),
-          clientName: String(row.client_name ?? 'Mitra Sponsor'),
+          title: String(row.title ?? ''),
+          clientName: String(row.client_name ?? ''),
+          mediaType: 'image',
           imageUrl: bannerImageUrl,
           targetUrl,
           position: 'header',
@@ -514,10 +650,11 @@ function mapAdsSlotRowsToSettings(
       next.sidebarSlotActive = isActive;
       next.sidebarScript = adsenseCode;
       if (adType === 'sponsor' && (bannerImageUrl || targetUrl)) {
-        syncedSponsors.push({
+        legacySponsors.push({
           id: `sp-sidebar-${String(row.id ?? '2')}`,
-          title: String(row.title ?? 'Sponsor Sidebar'),
-          clientName: String(row.client_name ?? 'Mitra Sponsor'),
+          title: String(row.title ?? ''),
+          clientName: String(row.client_name ?? ''),
+          mediaType: 'image',
           imageUrl: bannerImageUrl,
           targetUrl,
           position: 'sidebar',
@@ -535,10 +672,11 @@ function mapAdsSlotRowsToSettings(
         next.swipeAdFrequency = interval;
       }
       if (adType === 'sponsor' && (bannerImageUrl || targetUrl)) {
-        syncedSponsors.push({
+        legacySponsors.push({
           id: `sp-swipe-${String(row.id ?? '3')}`,
-          title: String(row.title ?? 'Sponsor Mode Swipe'),
-          clientName: String(row.client_name ?? 'Mitra Sponsor'),
+          title: String(row.title ?? ''),
+          clientName: String(row.client_name ?? ''),
+          mediaType: 'image',
           imageUrl: bannerImageUrl,
           targetUrl,
           position: 'swipe',
@@ -551,23 +689,36 @@ function mapAdsSlotRowsToSettings(
   }
 
   next.sponsorBanners =
-    syncedSponsors.length > 0 ? syncedSponsors : fallback.sponsorBanners;
+    parsedSponsorList !== null
+      ? parsedSponsorList
+      : legacySponsors.length > 0
+      ? legacySponsors
+      : fallback.sponsorBanners;
 
   return next;
 }
 
 function mapSettingsToAdsSlotRows(settings: AdSettings): Record<string, unknown>[] {
   const headerSponsor = settings.sponsorBanners.find(
-    (b) => b.active && b.position === 'header'
+    (b) => b.position === 'header' && isSponsorActiveNow(b)
   );
   const sidebarSponsor = settings.sponsorBanners.find(
-    (b) => b.active && b.position === 'sidebar'
+    (b) => b.position === 'sidebar' && isSponsorActiveNow(b)
   );
   const swipeSponsor = settings.sponsorBanners.find(
-    (b) => b.active && b.position === 'swipe'
+    (b) => b.position === 'swipe' && isSponsorActiveNow(b)
   );
 
   return [
+    {
+      slot_name: AD_SLOT_NAMES.SPONSOR_LIST,
+      ad_type: 'sponsor',
+      adsense_code: JSON.stringify(settings.sponsorBanners),
+      banner_image_url: '',
+      target_url: '',
+      swipe_interval: null,
+      is_active: settings.sponsorBanners.some((b) => isSponsorActiveNow(b)),
+    },
     {
       slot_name: AD_SLOT_NAMES.HEADER,
       ad_type: headerSponsor ? 'sponsor' : 'adsense',
@@ -658,7 +809,8 @@ async function buildAuthUserFromSupabase(
   const meta = supaUser.user_metadata || {};
 
   let role = normalizeRole(meta.role ?? fallback?.role);
-  let name = String(meta.full_name || fallback?.fullName || supaUser.email || 'Redaksi');
+  const rawName = String(meta.full_name || fallback?.fullName || supaUser.email || 'Harian Dialog').trim();
+  let name = rawName.toLowerCase() === 'dialog' ? 'Harian Dialog' : rawName;
   let title = String(meta.title || fallback?.title || ROLE_DEFAULT_TITLES[role]);
 
   if (client) {
@@ -671,7 +823,8 @@ async function buildAuthUserFromSupabase(
 
       if (profile) {
         role = normalizeRole(profile.role ?? role);
-        name = String(profile.full_name || name);
+        const profName = String(profile.full_name || name).trim();
+        name = profName.toLowerCase() === 'dialog' ? 'Harian Dialog' : profName;
         title = String(profile.title || title);
       }
     } catch {
@@ -837,7 +990,7 @@ export const cmsService = {
       syncedToSupabase: true,
       requiresEmailConfirmation: true,
       message:
-        'Akun Super Admin / Redaksi berhasil terdaftar di Supabase Auth! Cek inbox email Anda untuk konfirmasi sebelum Masuk (atau nonaktifkan "Confirm email" di Supabase Dashboard -> Authentication -> Providers -> Email).',
+        'Akun redaksi berhasil didaftarkan! Cek inbox email Anda untuk konfirmasi sebelum masuk.',
     };
   },
 
@@ -849,9 +1002,7 @@ export const cmsService = {
     const client = getSupabaseClient();
 
     if (!client) {
-      throw new Error(
-        'Koneksi Supabase belum aktif (VITE_SUPABASE_ANON_KEY belum terpasang di Secrets/Environment).'
-      );
+      throw new Error('Koneksi layanan autentikasi belum aktif.');
     }
 
     const { data, error } = await client.auth.signInWithPassword({
@@ -862,14 +1013,14 @@ export const cmsService = {
     if (error) {
       const msg = error.message || '';
       if (/Invalid login credentials/i.test(msg)) {
-        throw new Error('Email atau kata sandi tidak cocok dengan akun Supabase Anda.');
+        throw new Error('Email atau kata sandi tidak cocok.');
       }
       if (/Email not confirmed/i.test(msg)) {
         throw new Error(
           'Email belum dikonfirmasi. Silakan klik tautan verifikasi di inbox email Anda terlebih dahulu.'
         );
       }
-      throw new Error(`Gagal masuk ke Supabase Auth: ${msg}`);
+      throw new Error(`Gagal masuk ke akun redaksi: ${msg}`);
     }
 
     if (!data.user) {
@@ -954,19 +1105,90 @@ export const cmsService = {
 
   getAllArticles(): Article[] {
     const items = safeReadStorage<Article[]>(STORAGE_KEYS.ARTICLES, []);
-    return Array.isArray(items) ? items : [];
+    return Array.isArray(items) ? sortArticlesByNewest(items) : [];
   },
 
   getPublishedArticles(): Article[] {
-    return this.getAllArticles().filter((a) => a.status === 'published');
+    return sortArticlesByNewest(
+      this.getAllArticles().filter((a) => a.status === 'published')
+    );
   },
 
   getArticleById(id: string): Article | undefined {
     return this.getAllArticles().find((a) => a.id === id);
   },
 
+  async fetchArticleStats(): Promise<ArticleStats> {
+    await initSupabaseRuntime();
+    const localItems = this.getAllArticles();
+    const client = getSupabaseClient();
+    if (!client) {
+      return computeLocalStats(localItems);
+    }
+
+    try {
+      const [
+        totalRes,
+        pubRes,
+        pendRes,
+        draftRes,
+        rejRes,
+        swipeRes,
+        ...catResults
+      ] = await Promise.all([
+        client.from('articles').select('id', { count: 'exact', head: true }),
+        client
+          .from('articles')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'published'),
+        client
+          .from('articles')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'pending_review'),
+        client
+          .from('articles')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'draft'),
+        client
+          .from('articles')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'rejected'),
+        client
+          .from('articles')
+          .select('id', { count: 'exact', head: true })
+          .eq('status', 'published')
+          .eq('swipe_active', true),
+        ...NEWS_CATEGORIES.map((cat) =>
+          client
+            .from('articles')
+            .select('id', { count: 'exact', head: true })
+            .eq('status', 'published')
+            .or(CATEGORY_OR_FILTERS[cat])
+        ),
+      ]);
+
+      const categoryCounts = {} as Record<NewsCategory, number>;
+      NEWS_CATEGORIES.forEach((cat, idx) => {
+        categoryCounts[cat] = catResults[idx]?.count ?? 0;
+      });
+
+      return {
+        total: totalRes.count ?? 0,
+        published: pubRes.count ?? 0,
+        pending: pendRes.count ?? 0,
+        draft: draftRes.count ?? 0,
+        rejected: rejRes.count ?? 0,
+        swipeActive: swipeRes.count ?? 0,
+        categoryCounts,
+      };
+    } catch {
+      return computeLocalStats(localItems);
+    }
+  },
+
   async fetchArticles(): Promise<{
     articles: Article[];
+    stats: ArticleStats;
     source: 'supabase' | 'localStorage';
     error?: string;
   }> {
@@ -974,39 +1196,298 @@ export const cmsService = {
     const localItems = this.getAllArticles();
     const client = getSupabaseClient();
     if (!client) {
-      return { articles: localItems, source: 'localStorage' };
+      return {
+        articles: localItems,
+        stats: computeLocalStats(localItems),
+        source: 'localStorage',
+      };
     }
 
     try {
-      let { data, error } = await client
+      // Load 120 newest articles + top 8 newest published articles per category + exact DB counts
+      let latestQuery = await client
         .from('articles')
         .select('*')
-        .order('updated_at', { ascending: false });
+        .order('published_at', { ascending: false, nullsFirst: false })
+        .order('updated_at', { ascending: false })
+        .range(0, 119);
 
+      if (
+        latestQuery.error &&
+        (latestQuery.error.code === '42703' ||
+          /column .* does not exist/i.test(latestQuery.error.message || ''))
+      ) {
+        latestQuery = await client.from('articles').select('*').range(0, 119);
+      }
+
+      if (latestQuery.error) {
+        return {
+          articles: localItems,
+          stats: computeLocalStats(localItems),
+          source: 'localStorage',
+          error: formatSupabaseError(latestQuery.error, 'Gagal memuat tabel articles'),
+        };
+      }
+
+      const [stats, ...catSnapshots] = await Promise.all([
+        this.fetchArticleStats(),
+        ...NEWS_CATEGORIES.map((cat) =>
+          client
+            .from('articles')
+            .select('*')
+            .eq('status', 'published')
+            .or(CATEGORY_OR_FILTERS[cat])
+            .order('published_at', { ascending: false, nullsFirst: false })
+            .order('updated_at', { ascending: false })
+            .range(0, 7)
+        ),
+      ]);
+
+      const mergedById = new Map<string, Article>();
+      for (const row of latestQuery.data ?? []) {
+        const mapped = mapRowToArticle(row as SupabaseRow);
+        mergedById.set(mapped.id, mapped);
+      }
+      for (const snap of catSnapshots) {
+        if (!snap.error && Array.isArray(snap.data)) {
+          for (const row of snap.data) {
+            const mapped = mapRowToArticle(row as SupabaseRow);
+            if (!mergedById.has(mapped.id)) {
+              mergedById.set(mapped.id, mapped);
+            }
+          }
+        }
+      }
+
+      const mapped = sortArticlesByNewest(Array.from(mergedById.values()));
+      safeCacheArticles(mapped);
+      return { articles: mapped, stats, source: 'supabase' };
+    } catch (err) {
+      return {
+        articles: localItems,
+        stats: computeLocalStats(localItems),
+        source: 'localStorage',
+        error: err instanceof Error ? err.message : 'Koneksi Supabase bermasalah.',
+      };
+    }
+  },
+
+  async queryPublishedArticles(params: {
+    category?: NewsCategory | 'SEMUA';
+    tag?: string | null;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<{
+    articles: Article[];
+    totalCount: number;
+    source: 'supabase' | 'localStorage';
+    error?: string;
+  }> {
+    await initSupabaseRuntime();
+    const page = Math.max(1, params.page ?? 1);
+    const pageSize = Math.max(1, Math.min(100, params.pageSize ?? 24));
+    const category = params.category ?? 'SEMUA';
+    const tag = params.tag?.trim() || null;
+    const rawSearch = params.search?.trim() || '';
+
+    const localPublished = this.getPublishedArticles().filter((art) => {
+      const matchCat = category === 'SEMUA' || art.category === category;
+      const matchTag =
+        !tag || art.tags.some((t) => t.toLowerCase() === tag.toLowerCase());
+      const q = rawSearch.toLowerCase();
+      const matchSearch =
+        !q ||
+        art.title.toLowerCase().includes(q) ||
+        art.excerpt.toLowerCase().includes(q) ||
+        art.category.toLowerCase().includes(q) ||
+        art.author.toLowerCase().includes(q);
+      return matchCat && matchTag && matchSearch;
+    });
+
+    const client = getSupabaseClient();
+    if (!client) {
+      const from = (page - 1) * pageSize;
+      return {
+        articles: localPublished.slice(from, from + pageSize),
+        totalCount: localPublished.length,
+        source: 'localStorage',
+      };
+    }
+
+    try {
+      const from = (page - 1) * pageSize;
+      const to = from + pageSize - 1;
+
+      const buildQuery = (withPublishedOrder: boolean) => {
+        let q = client
+          .from('articles')
+          .select('*', { count: 'exact' })
+          .eq('status', 'published');
+
+        if (category !== 'SEMUA') {
+          q = q.or(CATEGORY_OR_FILTERS[category]);
+        }
+
+        if (tag) {
+          q = q.contains('tags', [tag]);
+        }
+
+        const safeSearch = sanitizePostgrestQuery(rawSearch);
+        if (safeSearch) {
+          q = q.or(
+            `title.ilike.%${safeSearch}%,excerpt.ilike.%${safeSearch}%,author.ilike.%${safeSearch}%,category.ilike.%${safeSearch}%`
+          );
+        }
+
+        if (withPublishedOrder) {
+          q = q
+            .order('published_at', { ascending: false, nullsFirst: false })
+            .order('updated_at', { ascending: false });
+        }
+
+        return q.range(from, to);
+      };
+
+      let { data, count, error } = await buildQuery(true);
       if (
         error &&
         (error.code === '42703' ||
-          /column .*updated_at.* does not exist/i.test(error.message || ''))
+          /column .* does not exist/i.test(error.message || ''))
       ) {
-        const fallbackQuery = await client.from('articles').select('*');
-        data = fallbackQuery.data;
-        error = fallbackQuery.error;
+        const retry = await buildQuery(false);
+        data = retry.data;
+        count = retry.count;
+        error = retry.error;
       }
 
       if (error) {
         return {
-          articles: localItems,
+          articles: localPublished.slice(from, to + 1),
+          totalCount: localPublished.length,
           source: 'localStorage',
-          error: formatSupabaseError(error, 'Gagal memuat tabel articles'),
+          error: formatSupabaseError(error, 'Gagal memuat berita kategori'),
+        };
+      }
+
+      const mapped = sortArticlesByNewest(
+        (data ?? []).map((row) => mapRowToArticle(row as SupabaseRow))
+      );
+      return {
+        articles: mapped,
+        totalCount: count ?? mapped.length,
+        source: 'supabase',
+      };
+    } catch (err) {
+      const from = (page - 1) * pageSize;
+      return {
+        articles: localPublished.slice(from, from + pageSize),
+        totalCount: localPublished.length,
+        source: 'localStorage',
+        error: err instanceof Error ? err.message : 'Gagal memuat kategori berita.',
+      };
+    }
+  },
+
+  async queryAdminArticlesPage(params: {
+    status?: 'all' | ArticleStatus;
+    category?: 'ALL' | NewsCategory;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<{
+    articles: Article[];
+    totalCount: number;
+    source: 'supabase' | 'localStorage';
+    error?: string;
+  }> {
+    await initSupabaseRuntime();
+    const page = Math.max(1, params.page ?? 1);
+    const pageSize = Math.max(1, Math.min(100, params.pageSize ?? 50));
+    const status = params.status ?? 'all';
+    const category = params.category ?? 'ALL';
+    const rawSearch = params.search?.trim() || '';
+
+    const localFiltered = this.getAllArticles().filter((art) => {
+      const matchStatus = status === 'all' || art.status === status;
+      const matchCat = category === 'ALL' || art.category === category;
+      const q = rawSearch.toLowerCase();
+      const matchSearch =
+        !q ||
+        art.title.toLowerCase().includes(q) ||
+        art.author.toLowerCase().includes(q) ||
+        art.category.toLowerCase().includes(q);
+      return matchStatus && matchCat && matchSearch;
+    });
+
+    const client = getSupabaseClient();
+    if (!client) {
+      const from = (page - 1) * pageSize;
+      return {
+        articles: localFiltered.slice(from, from + pageSize),
+        totalCount: localFiltered.length,
+        source: 'localStorage',
+      };
+    }
+
+    try {
+      const from = (page - 1) * pageSize;
+      const to = from + pageSize - 1;
+
+      const buildQuery = (withOrder: boolean) => {
+        let q = client.from('articles').select('*', { count: 'exact' });
+        if (status !== 'all') {
+          q = q.eq('status', status);
+        }
+        if (category !== 'ALL') {
+          q = q.or(CATEGORY_OR_FILTERS[category]);
+        }
+        const safeSearch = sanitizePostgrestQuery(rawSearch);
+        if (safeSearch) {
+          q = q.or(
+            `title.ilike.%${safeSearch}%,author.ilike.%${safeSearch}%,category.ilike.%${safeSearch}%`
+          );
+        }
+        if (withOrder) {
+          q = q
+            .order('published_at', { ascending: false, nullsFirst: false })
+            .order('updated_at', { ascending: false });
+        }
+        return q.range(from, to);
+      };
+
+      let { data, count, error } = await buildQuery(true);
+      if (
+        error &&
+        (error.code === '42703' ||
+          /column .* does not exist/i.test(error.message || ''))
+      ) {
+        const retry = await buildQuery(false);
+        data = retry.data;
+        count = retry.count;
+        error = retry.error;
+      }
+
+      if (error) {
+        return {
+          articles: localFiltered.slice(from, to + 1),
+          totalCount: localFiltered.length,
+          source: 'localStorage',
+          error: formatSupabaseError(error, 'Gagal memuat daftar artikel admin'),
         };
       }
 
       const mapped = (data ?? []).map((row) => mapRowToArticle(row as SupabaseRow));
-      safeWriteStorage(STORAGE_KEYS.ARTICLES, mapped);
-      return { articles: mapped, source: 'supabase' };
-    } catch (err) {
       return {
-        articles: localItems,
+        articles: mapped,
+        totalCount: count ?? mapped.length,
+        source: 'supabase',
+      };
+    } catch (err) {
+      const from = (page - 1) * pageSize;
+      return {
+        articles: localFiltered.slice(from, from + pageSize),
+        totalCount: localFiltered.length,
         source: 'localStorage',
         error: err instanceof Error ? err.message : 'Koneksi Supabase bermasalah.',
       };
@@ -1014,25 +1495,31 @@ export const cmsService = {
   },
 
   async fetchPublishedArticles(): Promise<Article[]> {
+    const res = await this.queryPublishedArticles({
+      category: 'SEMUA',
+      page: 1,
+      pageSize: 100,
+    });
+    return res.articles;
+  },
+
+  async fetchArticleById(id: string): Promise<Article | null> {
     await initSupabaseRuntime();
-    const localPublished = this.getPublishedArticles();
+    const localMatch = this.getAllArticles().find((a) => a.id === id) || null;
     const client = getSupabaseClient();
-    if (!client) return localPublished;
+    if (!client) return localMatch;
 
     try {
       const { data, error } = await client
         .from('articles')
         .select('*')
-        .eq('status', 'published')
-        .order('published_at', { ascending: false });
+        .eq('id', id)
+        .maybeSingle();
 
-      if (error || !data) {
-        return localPublished;
-      }
-
-      return data.map((row) => mapRowToArticle(row as SupabaseRow));
+      if (error || !data) return localMatch;
+      return mapRowToArticle(data as SupabaseRow);
     } catch {
-      return localPublished;
+      return localMatch;
     }
   },
 
@@ -1103,24 +1590,26 @@ export const cmsService = {
       const savedRow = await mutateArticleWithSchemaFallback('insert', dbRow);
       const inserted = mapRowToArticle(savedRow);
       const next = [inserted, ...current];
-      safeWriteStorage(STORAGE_KEYS.ARTICLES, next);
+      safeCacheArticles(next);
       return { articles: next, syncedToSupabase: true };
     }
 
     const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
     const newArticle: Article = {
       ...enrichedPayload,
-      id: `art-${Date.now().toString(36)}`,
+      id: `art-${nowMs.toString(36)}`,
       slug: uniqueSlug,
       publishedAt: formatPublishedLabel(
         enrichedPayload.status === 'published' ? nowIso : '',
         enrichedPayload.status
       ),
+      publishedTimestamp: nowMs,
       updatedAt: nowIso,
       views: 0,
       swipeOrder: maxOrder + 1,
     };
-    const next = [newArticle, ...current];
+    const next = sortArticlesByNewest([newArticle, ...current]);
     safeWriteStorage(STORAGE_KEYS.ARTICLES, next);
     return { articles: next, syncedToSupabase: false };
   },
@@ -1129,7 +1618,7 @@ export const cmsService = {
     id: string,
     patch: Partial<Article>,
     thumbnailFiles?: File | null | (File | null)[]
-  ): Promise<{ articles: Article[]; syncedToSupabase: boolean }> {
+  ): Promise<{ articles: Article[]; syncedToSupabase: boolean; updatedArticle?: Article }> {
     await initSupabaseRuntime();
     let resolvedPatch = { ...patch };
     const hasFileUpdates = Array.isArray(thumbnailFiles)
@@ -1155,9 +1644,6 @@ export const cmsService = {
 
     const current = this.getAllArticles();
     const target = current.find((a) => a.id === id);
-    if (!target) {
-      throw new Error('Artikel yang ingin diperbarui tidak ditemukan.');
-    }
 
     const client = getSupabaseClient();
     if (client) {
@@ -1171,15 +1657,34 @@ export const cmsService = {
       const savedRow = await mutateArticleWithSchemaFallback('update', dbPatch, id);
       const mapped = savedRow.id
         ? mapRowToArticle(savedRow)
-        : {
+        : target
+        ? {
             ...target,
             ...resolvedPatch,
             slug: resolvedPatch.title ? slugifyTitle(resolvedPatch.title) : target.slug,
             updatedAt: new Date().toISOString(),
-          };
-      const merged = current.map((a) => (a.id === id ? mapped : a));
-      safeWriteStorage(STORAGE_KEYS.ARTICLES, merged);
-      return { articles: merged, syncedToSupabase: true };
+          }
+        : undefined;
+
+      if (!mapped) {
+        const refetched = await this.fetchArticleById(id);
+        return {
+          articles: refetched ? [refetched, ...current.filter((a) => a.id !== id)] : current,
+          syncedToSupabase: true,
+          updatedArticle: refetched ?? undefined,
+        };
+      }
+
+      const exists = current.some((a) => a.id === id);
+      const merged = exists
+        ? current.map((a) => (a.id === id ? mapped : a))
+        : [mapped, ...current];
+      safeCacheArticles(merged);
+      return { articles: merged, syncedToSupabase: true, updatedArticle: mapped };
+    }
+
+    if (!target) {
+      throw new Error('Artikel yang ingin diperbarui tidak ditemukan.');
     }
 
     const updated = current.map((art) =>
@@ -1193,7 +1698,11 @@ export const cmsService = {
         : art
     );
     safeWriteStorage(STORAGE_KEYS.ARTICLES, updated);
-    return { articles: updated, syncedToSupabase: false };
+    return {
+      articles: updated,
+      syncedToSupabase: false,
+      updatedArticle: updated.find((a) => a.id === id),
+    };
   },
 
   async updateArticleStatusAsync(
@@ -1217,19 +1726,38 @@ export const cmsService = {
     });
   },
 
-  async incrementArticleViewsAsync(id: string): Promise<Article[]> {
+  async incrementArticleViewsAsync(id: string, knownViews?: number): Promise<Article[]> {
     const current = this.getAllArticles();
     const target = current.find((a) => a.id === id);
-    if (!target) return current;
+    const baseViews = target?.views ?? knownViews ?? 0;
+    const nextViews = baseViews + 1;
+    const updated = target
+      ? current.map((a) => (a.id === id ? { ...a, views: nextViews } : a))
+      : current;
 
-    const nextViews = (target.views || 0) + 1;
-    const updated = current.map((a) => (a.id === id ? { ...a, views: nextViews } : a));
-    safeWriteStorage(STORAGE_KEYS.ARTICLES, updated);
+    if (target) {
+      if (isSupabaseActive()) {
+        safeCacheArticles(updated);
+      } else {
+        safeWriteStorage(STORAGE_KEYS.ARTICLES, updated);
+      }
+    }
 
     const client = getSupabaseClient();
     if (client) {
       try {
-        await client.from('articles').update({ views: nextViews }).eq('id', id);
+        let viewsToSave = nextViews;
+        if (!target && knownViews === undefined) {
+          const { data } = await client
+            .from('articles')
+            .select('views')
+            .eq('id', id)
+            .maybeSingle();
+          if (data && typeof (data as SupabaseRow).views === 'number') {
+            viewsToSave = Number((data as SupabaseRow).views) + 1;
+          }
+        }
+        await client.from('articles').update({ views: viewsToSave }).eq('id', id);
       } catch {
         // Non-critical analytics update
       }
@@ -1247,7 +1775,11 @@ export const cmsService = {
       }
     }
     const updatedLocal = this.getAllArticles().filter((a) => a.id !== id);
-    safeWriteStorage(STORAGE_KEYS.ARTICLES, updatedLocal);
+    if (client) {
+      safeCacheArticles(updatedLocal);
+    } else {
+      safeWriteStorage(STORAGE_KEYS.ARTICLES, updatedLocal);
+    }
     return updatedLocal;
   },
 
@@ -1305,9 +1837,11 @@ export const cmsService = {
       if (failed?.error) {
         throw new Error(formatSupabaseError(failed.error, 'Gagal mengubah urutan di Supabase'));
       }
+      safeCacheArticles(updated);
+    } else {
+      safeWriteStorage(STORAGE_KEYS.ARTICLES, updated);
     }
 
-    safeWriteStorage(STORAGE_KEYS.ARTICLES, updated);
     return updated;
   },
 
@@ -1374,27 +1908,54 @@ export const cmsService = {
     banner: Omit<SponsorBanner, 'id'>,
     bannerFile?: File | null
   ): Promise<AdSettings> {
-    const cleanUrl = sanitizeHttpUrl(banner.targetUrl);
-    if (!cleanUrl) {
-      throw new Error('URL tujuan sponsor wajib menggunakan http:// atau https://.');
+    const rawTargetUrl = (banner.targetUrl || '').trim();
+    const cleanTargetUrl = rawTargetUrl ? sanitizeHttpUrl(rawTargetUrl) : '';
+    if (rawTargetUrl && !cleanTargetUrl) {
+      throw new Error('URL tujuan sponsor harus diawali http:// atau https://.');
     }
 
-    let imageUrl = banner.imageUrl;
-    if (bannerFile) {
-      const uploaded = await uploadNewsImage(bannerFile, 'ads');
-      imageUrl = uploaded.url;
+    const mediaType: 'image' | 'youtube' =
+      banner.mediaType === 'youtube' ? 'youtube' : 'image';
+    let imageUrl = (banner.imageUrl || '').trim();
+    let youtubeUrl = (banner.youtubeUrl || '').trim();
+
+    if (mediaType === 'youtube') {
+      const ytInfo = parseYouTubeInfo(youtubeUrl);
+      if (!ytInfo) {
+        throw new Error('Link video YouTube tidak valid.');
+      }
+      imageUrl = ytInfo.thumbnailUrl;
+    } else {
+      if (bannerFile) {
+        const uploaded = await uploadNewsImage(bannerFile, 'ads');
+        imageUrl = uploaded.url;
+      } else if (imageUrl) {
+        const validImgUrl = imageUrl.startsWith('data:') ? imageUrl : sanitizeHttpUrl(imageUrl);
+        if (!validImgUrl) {
+          throw new Error('Link gambar banner harus diawali http:// atau https://.');
+        }
+        imageUrl = validImgUrl;
+      }
+
+      if (!imageUrl) {
+        throw new Error('Unggah gambar banner atau masukkan link gambar eksternal.');
+      }
     }
 
     const current = this.getAdSettings();
     const created: SponsorBanner = {
       ...banner,
+      title: (banner.title || '').trim(),
+      clientName: (banner.clientName || '').trim(),
+      mediaType,
       imageUrl,
-      targetUrl: cleanUrl,
-      id: `sp-${Date.now().toString(36)}`,
+      youtubeUrl: mediaType === 'youtube' ? youtubeUrl : '',
+      targetUrl: cleanTargetUrl,
+      id: `sp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     };
     const next: AdSettings = {
       ...current,
-      sponsorBanners: [created, ...current.sponsorBanners],
+      sponsorBanners: [...current.sponsorBanners, created],
     };
     return this.saveAdSettingsAsync(next);
   },
@@ -1411,6 +1972,41 @@ export const cmsService = {
       ),
     };
     return this.saveAdSettingsAsync(next);
+  },
+
+  async reorderSponsorBannerAsync(
+    id: string,
+    direction: 'up' | 'down'
+  ): Promise<AdSettings> {
+    const current = this.getAdSettings();
+    const target = current.sponsorBanners.find((b) => b.id === id);
+    if (!target) return current;
+
+    const samePosIndices: number[] = [];
+    current.sponsorBanners.forEach((b, idx) => {
+      if (b.position === target.position) {
+        samePosIndices.push(idx);
+      }
+    });
+
+    const targetGlobalIdx = current.sponsorBanners.findIndex((b) => b.id === id);
+    const posInGroup = samePosIndices.indexOf(targetGlobalIdx);
+    const neighborPosInGroup = direction === 'up' ? posInGroup - 1 : posInGroup + 1;
+
+    if (neighborPosInGroup < 0 || neighborPosInGroup >= samePosIndices.length) {
+      return current;
+    }
+
+    const neighborGlobalIdx = samePosIndices[neighborPosInGroup];
+    const nextBanners = [...current.sponsorBanners];
+    const temp = nextBanners[targetGlobalIdx];
+    nextBanners[targetGlobalIdx] = nextBanners[neighborGlobalIdx];
+    nextBanners[neighborGlobalIdx] = temp;
+
+    return this.saveAdSettingsAsync({
+      ...current,
+      sponsorBanners: nextBanners,
+    });
   },
 
   async deleteSponsorBannerAsync(id: string): Promise<AdSettings> {
@@ -1465,7 +2061,7 @@ export const cmsService = {
       const reason =
         typeof data?.message === 'string' && data.message
           ? data.message
-          : 'Layanan AI Gemini tidak tersedia saat ini.';
+          : 'Layanan generator otomatis tidak tersedia saat ini — ringkasan disusun dari teks berita asli.';
 
       return {
         source: 'fallback',
@@ -1479,7 +2075,7 @@ export const cmsService = {
     } catch {
       return {
         source: 'fallback',
-        warningMessage: 'Gagal menghubungi endpoint AI server — ringkasan disusun dari teks berita asli.',
+        warningMessage: 'Ringkasan konten disusun langsung dari teks berita asli.',
         visualHeadline:
           input.title.length > 88 ? `${input.title.slice(0, 85)}...` : input.title,
         keyPoints: buildStructuredPoints(input.content, input.summary),

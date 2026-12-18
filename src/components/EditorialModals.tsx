@@ -1,6 +1,7 @@
 import React from 'react';
 import { X, Share2, Zap, Check, MapPin, Mail, Phone, ShieldCheck, Users, Radio } from 'lucide-react';
 import { Article } from '../types/news';
+import { formatCardCredit, formatIndonesianDate } from '../data/editorialConfig';
 import { NewsVisual } from './NewsVisual';
 
 export type InfoModalType = 'kontak' | 'pedoman' | 'redaksi' | 'live' | null;
@@ -66,11 +67,11 @@ export const ArticleReaderModal: React.FC<ArticleReaderModalProps> = ({
               {article.title}
             </h1>
             <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
-              <span className="font-semibold text-neutral-800 dark:text-neutral-200">{article.author}</span>
+              <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+                {formatCardCredit(article.author)}
+              </span>
               <span aria-hidden="true">·</span>
               <span>{article.authorRole}</span>
-              <span aria-hidden="true">·</span>
-              <span>{article.readTime}</span>
             </div>
 
             <div className="mt-5">
@@ -221,13 +222,7 @@ export const EditorialInfoModal: React.FC<EditorialInfoModalProps> = ({
               <div className="flex items-center gap-2 font-semibold text-[#C81E1E]">
                 <Radio className="h-4 w-4" />
                 <span>
-                  Berita Terkini —{' '}
-                  {new Intl.DateTimeFormat('id-ID', {
-                    weekday: 'long',
-                    day: 'numeric',
-                    month: 'short',
-                    year: 'numeric',
-                  }).format(new Date())}
+                  Berita Terkini — {formatIndonesianDate(new Date())}
                 </span>
               </div>
               {articles.length === 0 ? (

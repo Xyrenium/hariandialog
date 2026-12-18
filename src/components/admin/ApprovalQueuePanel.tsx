@@ -14,14 +14,24 @@ import {
   Plus,
   Loader2,
   AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
-import { Article, ArticleStatus, UserRole } from '../../types/news';
+import {
+  Article,
+  ArticleStatus,
+  NewsCategory,
+  UserRole,
+} from '../../types/news';
+import { NEWS_CATEGORIES } from '../../data/editorialConfig';
+import { cmsService } from '../../services/cmsService';
 import { NewsVisual } from '../NewsVisual';
 
 interface ApprovalQueuePanelProps {
   articles: Article[];
   userRole: UserRole;
   isLoadingData?: boolean;
+  refreshToken?: number;
   onCreateNew: () => void;
   onApproveAndPublish: (id: string, note: string) => Promise<void>;
   onReturnToReporter: (id: string, note: string) => Promise<void>;
@@ -47,10 +57,13 @@ function getDefaultScheduleDateTime(): string {
   )}T${pad(nextHour.getHours())}:${pad(nextHour.getMinutes())}`;
 }
 
+const PAGE_SIZE = 50;
+
 export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
   articles,
   userRole,
   isLoadingData = false,
+  refreshToken = 0,
   onCreateNew,
   onApproveAndPublish,
   onReturnToReporter,
@@ -61,7 +74,13 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
   onDeleteArticle,
 }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | ArticleStatus>('all');
+  const [categoryFilter, setCategoryFilter] = useState<'ALL' | NewsCategory>('ALL');
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageItems, setPageItems] = useState<Article[]>([]);
+  const [totalCount, setTotalCount] = useState<number>(0);
+  const [loadingPage, setLoadingPage] = useState<boolean>(false);
   const [selectedId, setSelectedId] = useState<string>('');
   const [draftNote, setDraftNote] = useState<string>('');
   const [scheduleTime, setScheduleTime] = useState<string>(getDefaultScheduleDateTime);
@@ -71,18 +90,62 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
 
   const canReview = userRole === 'redaktur' || userRole === 'super_admin';
 
-  const filtered = useMemo(() => {
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 260);
+    return () => window.clearTimeout(t);
+  }, [search]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingPage(true);
+
+    cmsService
+      .queryAdminArticlesPage({
+        status: statusFilter,
+        category: categoryFilter,
+        search: debouncedSearch,
+        page,
+        pageSize: PAGE_SIZE,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        setPageItems(res.articles);
+        setTotalCount(res.totalCount);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setPageItems([]);
+        setTotalCount(0);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingPage(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [statusFilter, categoryFilter, debouncedSearch, page, refreshToken]);
+
+  const localFallback = useMemo(() => {
     return articles.filter((art) => {
       const matchStatus = statusFilter === 'all' || art.status === statusFilter;
-      const q = search.trim().toLowerCase();
+      const matchCat = categoryFilter === 'ALL' || art.category === categoryFilter;
+      const q = debouncedSearch.toLowerCase();
       const matchSearch =
         !q ||
         art.title.toLowerCase().includes(q) ||
         art.author.toLowerCase().includes(q) ||
         art.category.toLowerCase().includes(q);
-      return matchStatus && matchSearch;
+      return matchStatus && matchCat && matchSearch;
     });
-  }, [articles, statusFilter, search]);
+  }, [articles, statusFilter, categoryFilter, debouncedSearch]);
+
+  const filtered = pageItems.length > 0 || !loadingPage ? pageItems : localFallback;
+  const effectiveTotalCount =
+    totalCount > 0 || !loadingPage ? totalCount : localFallback.length;
+  const totalPages = Math.max(1, Math.ceil(effectiveTotalCount / PAGE_SIZE));
 
   const selected =
     filtered.find((m) => m.id === selectedId) || filtered[0] || null;
@@ -138,7 +201,7 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
               </p>
             </div>
             <span className="font-mono-tabular text-xs font-semibold text-neutral-500 dark:text-neutral-400">
-              {filtered.length} artikel
+              {effectiveTotalCount.toLocaleString('id-ID')} artikel
             </span>
           </div>
 
@@ -148,11 +211,30 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
               <input
                 type="text"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
                 placeholder="Cari judul, kategori, atau penulis..."
                 className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 pl-8 pr-3 py-1.5 text-xs text-neutral-900 dark:text-white focus:border-[#C81E1E] focus:outline-none"
               />
             </div>
+            <select
+              aria-label="Filter Kategori Artikel"
+              value={categoryFilter}
+              onChange={(e) => {
+                setCategoryFilter(e.target.value as 'ALL' | NewsCategory);
+                setPage(1);
+              }}
+              className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 px-2.5 py-1.5 text-xs font-semibold text-neutral-800 dark:text-neutral-200 focus:border-[#C81E1E] focus:outline-none cursor-pointer"
+            >
+              <option value="ALL">Semua Kategori</option>
+              {NEWS_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
             <div className="flex flex-wrap items-center gap-1 rounded-lg bg-neutral-100 dark:bg-neutral-900 p-1">
               {(
                 [
@@ -165,7 +247,10 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
               ).map(([st, label]) => (
                 <button
                   key={st}
-                  onClick={() => setStatusFilter(st)}
+                  onClick={() => {
+                    setStatusFilter(st);
+                    setPage(1);
+                  }}
                   className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                     statusFilter === st
                       ? 'bg-white dark:bg-[#1E293B] text-neutral-900 dark:text-white shadow-xs'
@@ -179,7 +264,7 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
           </div>
         </div>
 
-        {isLoadingData ? (
+        {(isLoadingData || loadingPage) && filtered.length === 0 ? (
           <div className="p-12 text-center">
             <Loader2 className="mx-auto h-7 w-7 animate-spin text-[#C81E1E]" />
             <p className="mt-2 text-xs text-neutral-500">Memuat daftar artikel...</p>
@@ -189,17 +274,17 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
             <FileText className="mx-auto h-9 w-9 text-neutral-300 dark:text-neutral-700" />
             <div>
               <p className="text-sm font-semibold text-neutral-800 dark:text-neutral-200">
-                {articles.length === 0
+                {effectiveTotalCount === 0 && !debouncedSearch && statusFilter === 'all' && categoryFilter === 'ALL'
                   ? 'Belum ada artikel tersimpan'
                   : 'Tidak ada artikel yang cocok dengan filter'}
               </p>
               <p className="mt-1 text-xs text-neutral-500">
-                {articles.length === 0
+                {effectiveTotalCount === 0 && !debouncedSearch && statusFilter === 'all' && categoryFilter === 'ALL'
                   ? 'Tambahkan artikel pertama Anda melalui Editor Artikel agar langsung tampil di tabel ini.'
-                  : 'Coba ubah kata kunci pencarian atau filter status.'}
+                  : 'Coba ubah kata kunci pencarian, kategori, atau filter status.'}
               </p>
             </div>
-            {articles.length === 0 && (
+            {effectiveTotalCount === 0 && !debouncedSearch && statusFilter === 'all' && categoryFilter === 'ALL' && (
               <button
                 type="button"
                 onClick={onCreateNew}
@@ -305,6 +390,41 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
             </table>
           </div>
         )}
+
+        {effectiveTotalCount > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-900/50 px-4 py-2.5 text-xs">
+            <span className="font-mono-tabular text-neutral-600 dark:text-neutral-300">
+              Halaman <strong>{page}</strong> / {totalPages.toLocaleString('id-ID')} ·{' '}
+              {(
+                (page - 1) * PAGE_SIZE +
+                1
+              ).toLocaleString('id-ID')}
+              –
+              {Math.min(page * PAGE_SIZE, effectiveTotalCount).toLocaleString('id-ID')}{' '}
+              dari {effectiveTotalCount.toLocaleString('id-ID')}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={page <= 1 || loadingPage}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="inline-flex items-center gap-1 rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-2.5 py-1 font-semibold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 disabled:opacity-40 cursor-pointer"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                <span>Sebelumnya</span>
+              </button>
+              <button
+                type="button"
+                disabled={page >= totalPages || loadingPage}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="inline-flex items-center gap-1 rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-2.5 py-1 font-semibold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 disabled:opacity-40 cursor-pointer"
+              >
+                <span>Berikutnya</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Right: Preview & Role-Protected Actions */}
@@ -317,7 +437,7 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
                   Preview Naskah Redaksi
                 </p>
                 <p className="font-mono-tabular text-xs text-neutral-500 dark:text-neutral-400">
-                  {selected.author} · {selected.readTime}
+                  {selected.author}
                 </p>
               </div>
               <div className="flex items-center gap-1.5">

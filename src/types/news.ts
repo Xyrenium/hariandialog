@@ -22,6 +22,8 @@ export interface AuthUser {
 
 export type ViewMode = 'frontpage' | 'article' | 'swipe' | 'admin';
 
+export type FontSizeOption = 'kecil' | 'sedang' | 'besar';
+
 export type AdminMenu = 'approval' | 'editor' | 'swipe-manager' | 'ig-generator' | 'ads';
 
 export interface ArticleChecklist {
@@ -40,6 +42,7 @@ export interface Article {
   author: string;
   authorRole: string;
   publishedAt: string;
+  publishedTimestamp?: number;
   updatedAt: string;
   scheduledAt?: string;
   readTime: string;
@@ -65,7 +68,9 @@ export interface SponsorBanner {
   id: string;
   title: string;
   clientName: string;
+  mediaType?: 'image' | 'youtube';
   imageUrl: string;
+  youtubeUrl?: string;
   targetUrl: string;
   position: 'header' | 'sidebar' | 'swipe';
   startDate: string;
@@ -92,3 +97,14 @@ export interface IgGeneratedContent {
   caption: string;
   hashtags: string[];
 }
+
+export interface ArticleStats {
+  total: number;
+  published: number;
+  pending: number;
+  draft: number;
+  rejected: number;
+  swipeActive: number;
+  categoryCounts: Record<NewsCategory, number>;
+}
+
