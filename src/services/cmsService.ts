@@ -28,6 +28,10 @@ import {
   isSponsorActiveNow,
   parseYouTubeInfo,
 } from '../utils/sponsorUtils';
+import {
+  extractImagesFromHtmlContent,
+  extractImageUrlsFromValue,
+} from '../utils/imageUtils';
 
 export const storageBackend = {
   isSupabaseReady: () => isSupabaseActive(),
@@ -302,21 +306,49 @@ function mapRowToArticle(row: SupabaseRow): Article {
   const checklistRaw =
     (row.checklist as Partial<ArticleChecklist> | undefined) || {};
 
-  const rawImage =
-    row.image_url ?? row.imageUrl ?? row.thumbnail_url ?? row.thumbnailUrl;
-  const rawImageUrls = normalizeStringArray(row.image_urls ?? row.imageUrls, []);
-  const combinedImages = Array.from(
-    new Set(
-      [
-        ...(typeof rawImage === 'string' && rawImage.trim() ? [rawImage.trim()] : []),
-        ...rawImageUrls,
-      ].filter(Boolean)
-    )
-  ).slice(0, 4);
+  const supabaseBaseUrl = getSupabaseUrl();
+  const explicitImageCandidates = [
+    row.image_url,
+    row.imageUrl,
+    row.thumbnail_url,
+    row.thumbnailUrl,
+    row.featured_image,
+    row.featured_image_url,
+    row.featuredImage,
+    row.featured_media_url,
+    row.cover_image,
+    row.cover_url,
+    row.thumbnail,
+    row.thumb_url,
+    row.image,
+    row.gambar,
+    row.foto,
+    row.media_url,
+    row.og_image,
+    row.image_urls,
+    row.imageUrls,
+    row.images,
+    row.media,
+    row.attachments,
+    (checklistRaw as Record<string, unknown>).imageUrl,
+  ].flatMap((candidate) => extractImageUrlsFromValue(candidate, supabaseBaseUrl));
+
   const resolvedContent =
     contentArr.length > 0
       ? contentArr
       : normalizeStringArray(row.body, []);
+
+  const fallbackHtmlImages =
+    explicitImageCandidates.length === 0
+      ? extractImagesFromHtmlContent(
+          [row.content, row.body, row.excerpt, row.summary, ...resolvedContent],
+          supabaseBaseUrl
+        )
+      : [];
+
+  const combinedImages = Array.from(
+    new Set([...explicitImageCandidates, ...fallbackHtmlImages])
+  ).slice(0, 4);
 
   const publishedTs = resolveTimestampMs(
     row.published_at ?? row.publishedAt,
@@ -780,6 +812,51 @@ function mapSettingsToAdsSlotRows(settings: AdSettings): Record<string, unknown>
   ];
 }
 
+async function mutateAdsSlotRowWithFallback(
+  row: Record<string, unknown>
+): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) return;
+
+  const workingRow: Record<string, unknown> = { ...row };
+  const slotName = String(workingRow.slot_name || '');
+
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const { data: existing, error: selectErr } = await client
+      .from('ads_slots')
+      .select('slot_name')
+      .eq('slot_name', slotName)
+      .maybeSingle();
+
+    if (selectErr) {
+      throw new Error(formatSupabaseError(selectErr, 'Gagal membaca ads_slots Supabase'));
+    }
+
+    const { error } = existing
+      ? await client.from('ads_slots').update(workingRow).eq('slot_name', slotName)
+      : await client.from('ads_slots').insert(workingRow);
+
+    if (!error) return;
+
+    const missingCol = extractMissingColumnName(error.message || '');
+    if (missingCol && missingCol in workingRow && missingCol !== 'slot_name') {
+      delete workingRow[missingCol];
+      continue;
+    }
+
+    if (error.code === '42501' || /row-level security/i.test(error.message || '')) {
+      const { data: sessionData } = await client.auth.getSession();
+      if (!sessionData.session) {
+        throw new Error(
+          'Sesi masuk redaksi telah berakhir. Silakan keluar lalu masuk kembali melalui Form Masuk Redaksi sebelum menyimpan banner iklan.'
+        );
+      }
+    }
+
+    throw new Error(formatSupabaseError(error, 'Gagal menyimpan ads_slots'));
+  }
+}
+
 async function syncAdsSlotsToSupabase(settings: AdSettings): Promise<void> {
   const client = getSupabaseClient();
   if (!client) return;
@@ -791,31 +868,7 @@ async function syncAdsSlotsToSupabase(settings: AdSettings): Promise<void> {
   if (!error) return;
 
   for (const row of rows) {
-    const slotName = String(row.slot_name);
-    const { data: existing, error: selectErr } = await client
-      .from('ads_slots')
-      .select('slot_name')
-      .eq('slot_name', slotName)
-      .maybeSingle();
-
-    if (selectErr) {
-      throw new Error(formatSupabaseError(selectErr, 'Gagal membaca ads_slots Supabase'));
-    }
-
-    if (existing) {
-      const { error: updateErr } = await client
-        .from('ads_slots')
-        .update(row)
-        .eq('slot_name', slotName);
-      if (updateErr) {
-        throw new Error(formatSupabaseError(updateErr, 'Gagal memperbarui ads_slots'));
-      }
-    } else {
-      const { error: insertErr } = await client.from('ads_slots').insert(row);
-      if (insertErr) {
-        throw new Error(formatSupabaseError(insertErr, 'Gagal menyimpan ads_slots'));
-      }
-    }
+    await mutateAdsSlotRowWithFallback(row);
   }
 }
 

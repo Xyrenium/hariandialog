@@ -3,6 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="shortcut icon" href="/favicon.ico" type="image/x-icon" />
+    <script>
+      if (/^\/admindialog(?:\/|$)/i.test(window.location.pathname)) {
+        var r = document.createElement('meta');
+        r.name = 'robots';
+        r.content = 'noindex, nofollow, noarchive, nosnippet';
+        document.head.appendChild(r);
+        var g = document.createElement('meta');
+        g.name = 'googlebot';
+        g.content = 'noindex, nofollow, noarchive, nosnippet';
+        document.head.appendChild(g);
+      }
+    </script>
     <title>Harian Dialog — Menyuarakan Hati Nurani Rakyat dengan Nilai Pancasila</title>
     <meta name="title" content="Harian Dialog — Menyuarakan Hati Nurani Rakyat dengan Nilai Pancasila" />
     <meta name="description" content="Harian Dialog — Menyuarakan Hati Nurani Rakyat dengan Nilai Pancasila. Portal berita nasional terpercaya dengan Mode Swipe Berita modern." />
@@ -15,6 +29,11 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <script
+      async
+      src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4453651327521844"
+      crossorigin="anonymous"
+    ></script>
   </head>
   <body class="bg-[#FAFAFA] text-[#111827] antialiased selection:bg-[#C81E1E] selection:text-white">
     <div id="root"></div>

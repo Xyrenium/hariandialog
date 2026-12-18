@@ -89,15 +89,27 @@ export default async function handler(req: VercelReq, res: VercelRes) {
   }
 
   try {
-    const upstream = await fetch(parsed.toString(), {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-        Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
-      },
+    const baseHeaders = {
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
+    };
+    let upstream = await fetch(parsed.toString(), {
+      headers: baseHeaders,
       redirect: 'follow',
       signal: AbortSignal.timeout(10000),
     });
+
+    if (!upstream.ok && (upstream.status === 403 || upstream.status === 406)) {
+      upstream = await fetch(parsed.toString(), {
+        headers: {
+          ...baseHeaders,
+          Referer: `${parsed.origin}/`,
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(10000),
+      });
+    }
 
     if (!upstream.ok) {
       res.status(502).json({ error: 'Gagal mengunduh gambar dari sumber.' });

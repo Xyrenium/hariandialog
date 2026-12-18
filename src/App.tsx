@@ -97,6 +97,35 @@ export default function App() {
   }, [darkMode]);
 
   useEffect(() => {
+    const isAdminPage = activeView === 'admin' || isAdminRoutePath();
+    const upsertMeta = (name: string, content: string) => {
+      let tag = document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`);
+      if (!tag) {
+        tag = document.createElement('meta');
+        tag.name = name;
+        document.head.appendChild(tag);
+      }
+      tag.content = content;
+    };
+
+    if (isAdminPage) {
+      upsertMeta('robots', 'noindex, nofollow, noarchive, nosnippet');
+      upsertMeta('googlebot', 'noindex, nofollow, noarchive, nosnippet');
+      document.title = 'Ruang Redaksi — Harian Dialog';
+    } else {
+      upsertMeta('robots', 'index, follow, max-image-preview:large');
+      const googlebotTag = document.querySelector<HTMLMetaElement>('meta[name="googlebot"]');
+      if (googlebotTag) {
+        googlebotTag.remove();
+      }
+      if (activeView !== 'article') {
+        document.title =
+          'Harian Dialog — Menyuarakan Hati Nurani Rakyat dengan Nilai Pancasila';
+      }
+    }
+  }, [activeView]);
+
+  useEffect(() => {
     try {
       localStorage.setItem('hd_font_size', fontSize);
     } catch {

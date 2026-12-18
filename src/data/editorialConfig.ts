@@ -18,7 +18,7 @@ export const ROLE_DEFAULT_TITLES: Record<UserRole, string> = {
 };
 
 export const DEFAULT_AD_SETTINGS: AdSettings = {
-  autoAdsEnabled: false,
+  autoAdsEnabled: true,
   headerSlotActive: false,
   sidebarSlotActive: false,
   inArticleSlotActive: false,

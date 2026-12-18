@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Megaphone,
   Upload,
@@ -21,6 +21,7 @@ import {
   parseYouTubeInfo,
   sanitizeSponsorHttpUrl,
 } from '../../utils/sponsorUtils';
+import { isSupportedImageFile } from '../../lib/supabase';
 import { SponsorBannerMedia } from '../SponsorBannerMedia';
 
 interface AdManagerPanelProps {
@@ -36,7 +37,7 @@ interface AdManagerPanelProps {
   onNotify: (msg: string) => void;
 }
 
-const MAX_BANNER_BYTES = 2 * 1024 * 1024; // 2 MB
+const MAX_BANNER_BYTES = 12 * 1024 * 1024; // 12 MB (otomatis dikompres saat upload)
 
 function addDaysIso(baseIso: string, offsetDays: number): string {
   const [y, m, d] = baseIso.split('-').map(Number);
@@ -90,6 +91,7 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setDraftSettings(adSettings);
@@ -115,8 +117,7 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-    if (!allowedTypes.includes(file.type) && !file.type.startsWith('image/')) {
+    if (!isSupportedImageFile(file)) {
       setUploadError('File banner harus berupa gambar (JPG, PNG, WebP, atau GIF).');
       e.target.value = '';
       return;
@@ -126,7 +127,7 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
       setUploadError(
         `Ukuran banner terlalu besar (${(file.size / (1024 * 1024)).toFixed(
           2
-        )} MB). Batas maksimal file adalah 2 MB.`
+        )} MB). Batas maksimal file adalah 12 MB.`
       );
       e.target.value = '';
       return;
@@ -255,6 +256,9 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
       setExternalImageUrl('');
       setYoutubeUrl('');
       setBannerFile(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
       setTargetUrl('');
       setInternalLabel('');
     } catch (err) {
@@ -679,11 +683,14 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
               <label className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 px-3.5 py-3 text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer">
                 <Upload className="h-4 w-4 text-[#C81E1E]" />
                 <span>
-                  {uploadedImage ? 'Ganti File Gambar Banner' : 'Pilih Gambar Banner (Maks 2 MB)'}
+                  {uploadedImage
+                    ? `Ganti File Gambar (${bannerFile?.name || 'Terpilih'})`
+                    : 'Pilih Gambar Banner (JPG, PNG, WebP, GIF)'}
                 </span>
                 <input
+                  ref={fileInputRef}
                   type="file"
-                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  accept="image/*"
                   onChange={handleBannerUpload}
                   className="hidden"
                 />
@@ -732,6 +739,9 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
                     setExternalImageUrl('');
                     setYoutubeUrl('');
                     setBannerFile(null);
+                    if (fileInputRef.current) {
+                      fileInputRef.current.value = '';
+                    }
                   }}
                   aria-label="Hapus Preview Banner"
                   className="rounded-full bg-black/70 p-1 text-white hover:bg-[#C81E1E] cursor-pointer"

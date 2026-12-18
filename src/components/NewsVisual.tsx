@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Newspaper } from 'lucide-react';
 import { Article } from '../types/news';
+import { buildImageCandidates } from '../utils/imageUtils';
 
 interface NewsVisualProps {
   article: Pick<
@@ -20,21 +21,42 @@ export const NewsVisual: React.FC<NewsVisualProps> = ({
   compact = false,
   autoSlide = false,
 }) => {
-  const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
+  const [attemptByUrl, setAttemptByUrl] = useState<Record<string, number>>({});
   const [activeIndex, setActiveIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
 
-  const slides = useMemo(() => {
+  const rawSlides = useMemo(() => {
     const raw = [
       ...(Array.isArray(article.imageUrls) ? article.imageUrls : []),
       ...(article.imageUrl ? [article.imageUrl] : []),
     ]
       .map((u) => String(u).trim())
       .filter(Boolean);
-    return Array.from(new Set(raw))
-      .filter((u) => !failedUrls[u])
-      .slice(0, 4);
-  }, [article.imageUrl, article.imageUrls, failedUrls]);
+    return Array.from(new Set(raw)).slice(0, 4);
+  }, [article.imageUrl, article.imageUrls]);
+
+  useEffect(() => {
+    setAttemptByUrl({});
+  }, [article.imageUrl, article.imageUrls]);
+
+  const slides = useMemo(() => {
+    return rawSlides
+      .map((originalUrl) => {
+        const candidates = buildImageCandidates(originalUrl);
+        const attempt = attemptByUrl[originalUrl] ?? 0;
+        const resolvedSrc = candidates[attempt];
+        if (!resolvedSrc) return null;
+        return { originalUrl, resolvedSrc };
+      })
+      .filter((item): item is { originalUrl: string; resolvedSrc: string } => Boolean(item));
+  }, [rawSlides, attemptByUrl]);
+
+  const handleImageError = (originalUrl: string) => {
+    setAttemptByUrl((prev) => ({
+      ...prev,
+      [originalUrl]: (prev[originalUrl] ?? 0) + 1,
+    }));
+  };
 
   useEffect(() => {
     setActiveIndex(0);
@@ -57,12 +79,10 @@ export const NewsVisual: React.FC<NewsVisualProps> = ({
           className={`relative overflow-hidden bg-neutral-200 dark:bg-neutral-800 ${aspectClass} ${className}`}
         >
           <img
-            src={slides[0]}
+            src={slides[0].resolvedSrc}
             alt={article.title}
             referrerPolicy="no-referrer"
-            onError={() =>
-              setFailedUrls((prev) => ({ ...prev, [slides[0]]: true }))
-            }
+            onError={() => handleImageError(slides[0].originalUrl)}
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
           />
           {slides.length > 1 && (
@@ -86,15 +106,13 @@ export const NewsVisual: React.FC<NewsVisualProps> = ({
           className="flex h-full w-full transition-transform duration-500 ease-out"
           style={{ transform: `translateX(-${safeIdx * 100}%)` }}
         >
-          {slides.map((src, idx) => (
-            <div key={src} className="h-full w-full shrink-0">
+          {slides.map((slide, idx) => (
+            <div key={slide.originalUrl} className="h-full w-full shrink-0">
               <img
-                src={src}
+                src={slide.resolvedSrc}
                 alt={`${article.title} — Foto ${idx + 1}`}
                 referrerPolicy="no-referrer"
-                onError={() =>
-                  setFailedUrls((prev) => ({ ...prev, [src]: true }))
-                }
+                onError={() => handleImageError(slide.originalUrl)}
                 className="h-full w-full object-cover"
               />
             </div>
@@ -128,9 +146,9 @@ export const NewsVisual: React.FC<NewsVisualProps> = ({
 
         {/* Dot indicators */}
         <div className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 flex items-center gap-1.5 rounded-full bg-black/45 px-2.5 py-1 backdrop-blur-xs">
-          {slides.map((src, idx) => (
+          {slides.map((slide, idx) => (
             <button
-              key={src}
+              key={slide.originalUrl}
               type="button"
               aria-label={`Lihat foto ${idx + 1}`}
               onClick={() => setActiveIndex(idx)}

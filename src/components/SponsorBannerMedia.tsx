@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { SponsorBanner } from '../types/news';
 import { parseYouTubeInfo, sanitizeSponsorHttpUrl } from '../utils/sponsorUtils';
+import { buildImageCandidates } from '../utils/imageUtils';
 
 interface SponsorBannerMediaProps {
   banner: SponsorBanner;
@@ -17,6 +18,16 @@ export const SponsorBannerMedia: React.FC<SponsorBannerMediaProps> = ({
       : banner.youtubeUrl || '';
   const ytInfo = parseYouTubeInfo(ytSource) || parseYouTubeInfo(banner.imageUrl);
   const safeTargetUrl = sanitizeSponsorHttpUrl(banner.targetUrl);
+  const [imgAttempt, setImgAttempt] = useState(0);
+
+  const imageCandidates = useMemo(
+    () => (banner.imageUrl ? buildImageCandidates(banner.imageUrl) : []),
+    [banner.imageUrl]
+  );
+
+  useEffect(() => {
+    setImgAttempt(0);
+  }, [banner.imageUrl]);
 
   if (ytInfo) {
     const aspectClass =
@@ -49,14 +60,16 @@ export const SponsorBannerMedia: React.FC<SponsorBannerMediaProps> = ({
     );
   }
 
-  if (!banner.imageUrl) return null;
+  const activeImgSrc = imageCandidates[imgAttempt] || '';
+  if (!activeImgSrc) return null;
 
   const imgEl = (
     <img
-      src={banner.imageUrl}
+      src={activeImgSrc}
       alt={banner.title || banner.clientName || 'Banner Sponsor'}
       loading="lazy"
       referrerPolicy="no-referrer"
+      onError={() => setImgAttempt((prev) => prev + 1)}
       className="block w-full h-auto"
     />
   );

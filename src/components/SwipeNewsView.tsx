@@ -28,6 +28,7 @@ import {
 } from '../services/cmsService';
 import { getActiveBannersByPosition } from '../utils/sponsorUtils';
 import { buildSmartSwipePoints } from '../utils/swipeSummary';
+import { buildImageCandidates } from '../utils/imageUtils';
 import { SponsorBannerMedia } from './SponsorBannerMedia';
 import { BrandLogo } from './BrandLogo';
 
@@ -332,6 +333,16 @@ export const SwipeNewsView: React.FC<SwipeNewsViewProps> = ({
     currentSlide?.type === 'news'
       ? currentSlide.article.imageUrls?.[0] || currentSlide.article.imageUrl
       : null;
+
+  const [bgAttemptIdx, setBgAttemptIdx] = useState(0);
+  const bgImageCandidates = useMemo(
+    () => (newsSlideImage ? buildImageCandidates(newsSlideImage) : []),
+    [newsSlideImage]
+  );
+  useEffect(() => {
+    setBgAttemptIdx(0);
+  }, [newsSlideImage]);
+  const activeBgImage = bgImageCandidates[bgAttemptIdx] || null;
 
   return (
     <div className="min-h-screen bg-neutral-950 text-white flex flex-col lg:flex-row items-center justify-center gap-6 lg:gap-8 px-0 sm:px-6 py-0 sm:py-6">
@@ -658,11 +669,12 @@ export const SwipeNewsView: React.FC<SwipeNewsViewProps> = ({
                 {currentSlide.type === 'news' ? (
                   <div className="relative h-full w-full flex flex-col justify-end">
                     {/* Full-bleed background visual */}
-                    {newsSlideImage ? (
+                    {activeBgImage ? (
                       <img
-                        src={newsSlideImage}
+                        src={activeBgImage}
                         alt={currentSlide.article.title}
                         referrerPolicy="no-referrer"
+                        onError={() => setBgAttemptIdx((idx) => idx + 1)}
                         className="absolute inset-0 h-full w-full object-cover"
                       />
                     ) : (

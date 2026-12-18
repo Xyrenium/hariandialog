@@ -101,9 +101,19 @@ export function getSupabaseUrl(): string {
 export const isSupabaseConfigured = isSupabaseActive();
 export const supabase: SupabaseClient | null = supabaseClient;
 
-const MAX_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB
+const MAX_INPUT_IMAGE_BYTES = 12 * 1024 * 1024; // 12 MB
+const TARGET_STORAGE_BYTES = 1.8 * 1024 * 1024; // 1.8 MB
 
-function readFileAsDataUrl(file: File): Promise<string> {
+const IMAGE_EXT_REGEX = /\.(jpe?g|png|webp|gif|avif|bmp|svg)$/i;
+
+export function isSupportedImageFile(file: File): boolean {
+  if (file.type && file.type.startsWith('image/')) {
+    return true;
+  }
+  return IMAGE_EXT_REGEX.test(file.name || '');
+}
+
+function readFileAsDataUrl(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -118,56 +128,188 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Gagal memproses gambar.'));
+    img.src = src;
+  });
+}
+
+async function compressImageBlob(
+  file: File,
+  maxDimension: number,
+  maxBytes: number
+): Promise<{ blob: Blob; ext: string; mimeType: string }> {
+  const fallbackMime = file.type || 'image/jpeg';
+  const fallbackExt =
+    file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+
+  // Jangan konversi GIF animasi atau SVG bila ukurannya sudah wajar
+  if (
+    (file.type === 'image/gif' || file.type === 'image/svg+xml') &&
+    file.size <= maxBytes
+  ) {
+    return { blob: file, ext: fallbackExt, mimeType: fallbackMime };
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await loadImageElement(objectUrl);
+    const srcW = img.naturalWidth || img.width || 1200;
+    const srcH = img.naturalHeight || img.height || 800;
+    const scale = Math.min(1, maxDimension / Math.max(srcW, srcH));
+    const width = Math.max(1, Math.round(srcW * scale));
+    const height = Math.max(1, Math.round(srcH * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return { blob: file, ext: fallbackExt, mimeType: fallbackMime };
+    }
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const usePng = file.type === 'image/png' && file.size <= maxBytes;
+    const targetMime = usePng ? 'image/png' : 'image/webp';
+    const targetExt = usePng ? 'png' : 'webp';
+
+    const toBlobAsync = (mime: string, quality?: number) =>
+      new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, mime, quality));
+
+    let candidate = await toBlobAsync(targetMime, 0.86);
+    if (!candidate || candidate.type === 'image/png') {
+      candidate = await toBlobAsync('image/jpeg', 0.84);
+    }
+
+    if (candidate && candidate.size > maxBytes) {
+      for (const q of [0.72, 0.58, 0.45]) {
+        const smaller = await toBlobAsync(
+          candidate.type === 'image/webp' ? 'image/webp' : 'image/jpeg',
+          q
+        );
+        if (smaller) {
+          candidate = smaller;
+          if (smaller.size <= maxBytes) break;
+        }
+      }
+    }
+
+    if (!candidate) {
+      return { blob: file, ext: fallbackExt, mimeType: fallbackMime };
+    }
+
+    const outExt =
+      candidate.type === 'image/webp'
+        ? 'webp'
+        : candidate.type === 'image/png'
+        ? 'png'
+        : 'jpg';
+    return { blob: candidate, ext: outExt, mimeType: candidate.type || targetMime };
+  } catch {
+    return { blob: file, ext: fallbackExt, mimeType: fallbackMime };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 /**
  * Mengunggah gambar berita/banner ke Supabase Storage bucket `news-media`
  * (folder `articles/` atau `ads/`) dan mengembalikan public URL-nya.
- * Jika Supabase belum dikonfigurasi, file gambar valid disimpan sebagai Data URL di browser.
+ * Otomatis mengompres gambar besar & menyediakan fallback bila storage menolak path/bucket.
  */
 export async function uploadNewsImage(
   file: File,
   folder: 'articles' | 'ads' = 'articles'
 ): Promise<{ url: string; source: 'supabase' | 'local' }> {
-  const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-  if (!allowedTypes.includes(file.type) && !file.type.startsWith('image/')) {
+  if (!isSupportedImageFile(file)) {
     throw new Error('Format file harus berupa gambar (JPG, PNG, WebP, atau GIF).');
   }
-  if (file.size > MAX_IMAGE_BYTES) {
+  if (file.size > MAX_INPUT_IMAGE_BYTES) {
     throw new Error(
       `Ukuran file terlalu besar (${(file.size / (1024 * 1024)).toFixed(
         2
-      )} MB). Maksimal ukuran file adalah 2 MB.`
+      )} MB). Maksimal ukuran file input adalah 12 MB.`
     );
   }
 
+  await initSupabaseRuntime();
+
+  const shouldOptimize =
+    file.size > TARGET_STORAGE_BYTES &&
+    file.type !== 'image/gif' &&
+    file.type !== 'image/svg+xml';
+
+  const prepared = shouldOptimize
+    ? await compressImageBlob(file, 1600, TARGET_STORAGE_BYTES)
+    : {
+        blob: file as Blob,
+        ext:
+          file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') ||
+          (file.type === 'image/png'
+            ? 'png'
+            : file.type === 'image/webp'
+            ? 'webp'
+            : file.type === 'image/gif'
+            ? 'gif'
+            : 'jpg'),
+        mimeType: file.type || 'image/jpeg',
+      };
+
   const client = getSupabaseClient();
   if (client) {
-    const ext = file.name.split('.').pop()?.replace(/[^a-zA-Z0-9]/g, '') || 'jpg';
     const safeName = file.name
       .replace(/\.[^/.]+$/, '')
       .toLowerCase()
       .replace(/[^a-z0-9]/g, '-')
+      .replace(/-+/g, '-')
       .slice(0, 40);
-    const filePath = `${folder}/${Date.now()}-${safeName || 'media'}.${ext}`;
 
-    const { error: uploadError } = await client.storage
-      .from('news-media')
-      .upload(filePath, file, {
-        cacheControl: '3600',
-        upsert: false,
-      });
+    const timestamp = Date.now();
+    const candidatePaths =
+      folder === 'ads'
+        ? [
+            `ads/${timestamp}-${safeName || 'banner'}.${prepared.ext}`,
+            `articles/ad-${timestamp}-${safeName || 'banner'}.${prepared.ext}`,
+          ]
+        : [`articles/${timestamp}-${safeName || 'media'}.${prepared.ext}`];
 
-    if (uploadError) {
-      throw new Error(`Gagal mengunggah gambar: ${uploadError.message}`);
+    let lastUploadError: string | null = null;
+
+    for (const filePath of candidatePaths) {
+      const { error: uploadError } = await client.storage
+        .from('news-media')
+        .upload(filePath, prepared.blob, {
+          cacheControl: '3600',
+          upsert: true,
+          contentType: prepared.mimeType,
+        });
+
+      if (!uploadError) {
+        const { data } = client.storage.from('news-media').getPublicUrl(filePath);
+        if (data?.publicUrl) {
+          return { url: data.publicUrl, source: 'supabase' };
+        }
+      } else {
+        lastUploadError = uploadError.message;
+      }
     }
 
-    const { data } = client.storage.from('news-media').getPublicUrl(filePath);
-    if (!data?.publicUrl) {
-      throw new Error('Gagal mendapatkan URL gambar setelah mengunggah.');
+    // Fallback aman bila bucket/policy storage gagal (mis. banner iklan tetap bisa tersimpan terkompres)
+    const compactFallback = await compressImageBlob(file, 1280, 260 * 1024);
+    if (compactFallback.blob.size <= 380 * 1024) {
+      const localDataUrl = await readFileAsDataUrl(compactFallback.blob);
+      return { url: localDataUrl, source: 'local' };
     }
 
-    return { url: data.publicUrl, source: 'supabase' };
+    throw new Error(
+      `Gagal mengunggah gambar: ${lastUploadError || 'Bucket penyimpanan belum tersedia.'}`
+    );
   }
 
-  const localUrl = await readFileAsDataUrl(file);
+  const compactLocal = await compressImageBlob(file, 1280, 320 * 1024);
+  const localUrl = await readFileAsDataUrl(compactLocal.blob);
   return { url: localUrl, source: 'local' };
 }
