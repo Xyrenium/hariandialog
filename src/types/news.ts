@@ -37,6 +37,7 @@ export interface Article {
   id: string;
   slug: string;
   title: string;
+  subtitle?: string;
   category: NewsCategory;
   status: ArticleStatus;
   author: string;

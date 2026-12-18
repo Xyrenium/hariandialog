@@ -342,6 +342,7 @@ export const IgGeneratorPanel: React.FC<IgGeneratorPanelProps> = ({
   }, [selectedArticle?.id]);
 
   const displayHeadline = selectedArticle?.title || '';
+  const displaySubtitle = (selectedArticle?.subtitle || '').trim();
   const displayCategory = selectedArticle?.category || 'BERITA';
   const displayImageUrl =
     selectedArticle?.imageUrl ||
@@ -459,14 +460,40 @@ export const IgGeneratorPanel: React.FC<IgGeneratorPanelProps> = ({
         lines = wrapTextLines(ctx, displayHeadline, width - 144).slice(0, 7);
       }
 
+      const subFontSize = 28;
+      const subLineHeight = 36;
+      let subLines: string[] = [];
+      if (displaySubtitle) {
+        ctx.font = `600 ${subFontSize}px "Plus Jakarta Sans", sans-serif`;
+        subLines = wrapTextLines(ctx, displaySubtitle, width - 144).slice(0, 2);
+      }
+
       const footerBaselineY = height - 64;
       const lastLineY = footerBaselineY - 56;
-      const firstLineY = Math.max(280, lastLineY - (lines.length - 1) * lineHeight);
+      const firstLineY = Math.max(
+        subLines.length > 0 ? 340 : 280,
+        lastLineY - (lines.length - 1) * lineHeight
+      );
 
-      ctx.fillStyle = '#F97316';
-      ctx.fillRect(72, firstLineY - fontSize - 26, 112, 8);
+      if (subLines.length > 0) {
+        const subLastLineY = firstLineY - fontSize - 8;
+        const subFirstLineY = subLastLineY - (subLines.length - 1) * subLineHeight;
+
+        ctx.fillStyle = '#F97316';
+        ctx.fillRect(72, subFirstLineY - subFontSize - 22, 112, 8);
+
+        ctx.fillStyle = '#FED7AA';
+        ctx.font = `600 ${subFontSize}px "Plus Jakarta Sans", sans-serif`;
+        subLines.forEach((sl, si) => {
+          ctx.fillText(sl, 72, subFirstLineY + si * subLineHeight);
+        });
+      } else {
+        ctx.fillStyle = '#F97316';
+        ctx.fillRect(72, firstLineY - fontSize - 26, 112, 8);
+      }
 
       ctx.fillStyle = '#FFFFFF';
+      ctx.font = `bold ${fontSize}px Fraunces, Georgia, serif`;
       lines.forEach((l, i) => {
         ctx.fillText(l, 72, firstLineY + i * lineHeight);
       });
@@ -923,6 +950,11 @@ export const IgGeneratorPanel: React.FC<IgGeneratorPanelProps> = ({
 
                   <div>
                     <div className="mb-3 h-1 w-14 bg-[#F97316]" />
+                    {displaySubtitle && (
+                      <p className="mb-1.5 text-xs sm:text-[13px] font-semibold leading-snug text-orange-200 line-clamp-2">
+                        {displaySubtitle}
+                      </p>
+                    )}
                     <h3 className="font-editorial text-xl sm:text-2xl font-bold leading-tight text-white [text-wrap:balance]">
                       {displayHeadline || 'Pilih artikel di panel kiri'}
                     </h3>

@@ -330,10 +330,19 @@ function mapRowToArticle(row: SupabaseRow): Article {
       ? 'Harian Dialog'
       : rawAuthor;
 
+  const rawSubtitle =
+    row.subtitle ??
+    row.sub_title ??
+    (checklistRaw as Record<string, unknown>).subtitle ??
+    '';
+  const normalizedSubtitle =
+    typeof rawSubtitle === 'string' && rawSubtitle.trim() ? rawSubtitle.trim() : undefined;
+
   return {
     id: String(row.id ?? ''),
     slug: String(row.slug ?? slugifyTitle(String(row.title ?? ''))),
     title: String(row.title ?? ''),
+    ...(normalizedSubtitle ? { subtitle: normalizedSubtitle } : {}),
     category: normalizeCategory(row.category),
     status,
     author: normalizedAuthor,
@@ -398,6 +407,10 @@ function mapArticleToSupabasePayload(
 
   if (options?.includeSlug && article.slug !== undefined) payload.slug = article.slug;
   if (article.title !== undefined) payload.title = article.title;
+  if (article.subtitle !== undefined) {
+    const cleanSubtitle = article.subtitle.trim();
+    payload.subtitle = cleanSubtitle || null;
+  }
   if (article.category !== undefined) payload.category = article.category;
   if (article.status !== undefined) payload.status = article.status;
   if (article.author !== undefined) payload.author = article.author;
@@ -429,16 +442,25 @@ function mapArticleToSupabasePayload(
   if (article.content !== undefined) payload.content = article.content;
   if (article.tags !== undefined) payload.tags = article.tags;
   if (article.editorNote !== undefined) payload.editor_notes = article.editorNote;
-  if (article.checklist !== undefined) payload.checklist = article.checklist;
+  if (article.checklist !== undefined) {
+    const cleanSubtitle =
+      typeof article.subtitle === 'string' ? article.subtitle.trim() : undefined;
+    payload.checklist = cleanSubtitle
+      ? { ...article.checklist, subtitle: cleanSubtitle }
+      : { ...article.checklist };
+  }
   if (article.isHero !== undefined) payload.is_hero = article.isHero;
   if (article.isBreaking !== undefined) payload.is_breaking = article.isBreaking;
 
+  const explicitPublishedIso =
+    article.publishedTimestamp && Number.isFinite(article.publishedTimestamp)
+      ? new Date(article.publishedTimestamp).toISOString()
+      : article.scheduledAt && !Number.isNaN(Date.parse(article.scheduledAt))
+      ? new Date(article.scheduledAt).toISOString()
+      : null;
+
   if (article.status === 'published') {
-    if (article.scheduledAt && !Number.isNaN(Date.parse(article.scheduledAt))) {
-      payload.published_at = new Date(article.scheduledAt).toISOString();
-    } else {
-      payload.published_at = new Date().toISOString();
-    }
+    payload.published_at = explicitPublishedIso || new Date().toISOString();
   } else if (article.status !== undefined) {
     payload.published_at = null;
   }
@@ -1595,16 +1617,22 @@ export const cmsService = {
     }
 
     const nowIso = new Date().toISOString();
-    const nowMs = Date.now();
+    const resolvedPublishMs =
+      enrichedPayload.publishedTimestamp && Number.isFinite(enrichedPayload.publishedTimestamp)
+        ? enrichedPayload.publishedTimestamp
+        : enrichedPayload.scheduledAt && !Number.isNaN(Date.parse(enrichedPayload.scheduledAt))
+        ? Date.parse(enrichedPayload.scheduledAt)
+        : Date.now();
+    const resolvedPublishIso = new Date(resolvedPublishMs).toISOString();
     const newArticle: Article = {
       ...enrichedPayload,
-      id: `art-${nowMs.toString(36)}`,
+      id: `art-${Date.now().toString(36)}`,
       slug: uniqueSlug,
       publishedAt: formatPublishedLabel(
-        enrichedPayload.status === 'published' ? nowIso : '',
+        enrichedPayload.status === 'published' ? resolvedPublishIso : '',
         enrichedPayload.status
       ),
-      publishedTimestamp: nowMs,
+      publishedTimestamp: resolvedPublishMs,
       updatedAt: nowIso,
       views: 0,
       swipeOrder: maxOrder + 1,
@@ -1644,6 +1672,14 @@ export const cmsService = {
 
     const current = this.getAllArticles();
     const target = current.find((a) => a.id === id);
+
+    if (
+      resolvedPatch.checklist !== undefined &&
+      resolvedPatch.subtitle === undefined &&
+      target?.subtitle
+    ) {
+      resolvedPatch.subtitle = target.subtitle;
+    }
 
     const client = getSupabaseClient();
     if (client) {
@@ -1687,16 +1723,36 @@ export const cmsService = {
       throw new Error('Artikel yang ingin diperbarui tidak ditemukan.');
     }
 
-    const updated = current.map((art) =>
-      art.id === id
-        ? {
-            ...art,
-            ...resolvedPatch,
-            slug: resolvedPatch.title ? slugifyTitle(resolvedPatch.title) : art.slug,
-            updatedAt: new Date().toISOString(),
-          }
-        : art
-    );
+    const updated = current.map((art) => {
+      if (art.id !== id) return art;
+      const nextStatus = resolvedPatch.status ?? art.status;
+      const nextTs =
+        resolvedPatch.publishedTimestamp && Number.isFinite(resolvedPatch.publishedTimestamp)
+          ? resolvedPatch.publishedTimestamp
+          : resolvedPatch.scheduledAt && !Number.isNaN(Date.parse(resolvedPatch.scheduledAt))
+          ? Date.parse(resolvedPatch.scheduledAt)
+          : art.publishedTimestamp;
+      const nextPublishedAt =
+        resolvedPatch.publishedTimestamp !== undefined ||
+        resolvedPatch.scheduledAt !== undefined ||
+        resolvedPatch.status !== undefined
+          ? formatPublishedLabel(
+              nextStatus === 'published' && nextTs
+                ? new Date(nextTs).toISOString()
+                : '',
+              nextStatus
+            )
+          : resolvedPatch.publishedAt ?? art.publishedAt;
+
+      return {
+        ...art,
+        ...resolvedPatch,
+        publishedAt: nextPublishedAt,
+        publishedTimestamp: nextTs,
+        slug: resolvedPatch.title ? slugifyTitle(resolvedPatch.title) : art.slug,
+        updatedAt: new Date().toISOString(),
+      };
+    });
     safeWriteStorage(STORAGE_KEYS.ARTICLES, updated);
     return {
       articles: updated,
@@ -1710,19 +1766,30 @@ export const cmsService = {
     status: ArticleStatus,
     extra?: { editorNote?: string; scheduledAt?: string; publishedAt?: string }
   ): Promise<{ articles: Article[]; syncedToSupabase: boolean }> {
+    const current = this.getAllArticles();
+    const existing = current.find((a) => a.id === id);
+    const effectiveScheduledAt = extra?.scheduledAt ?? existing?.scheduledAt;
     const nowIso = new Date().toISOString();
+    const effectiveTimestamp =
+      status === 'published'
+        ? resolveTimestampMs(effectiveScheduledAt, nowIso)
+        : existing?.publishedTimestamp;
     const displayPublished =
-      extra?.publishedAt ||
-      formatPublishedLabel(
-        status === 'published' ? extra?.scheduledAt || nowIso : '',
-        status
-      );
+      extra?.publishedAt && !effectiveScheduledAt
+        ? extra.publishedAt
+        : formatPublishedLabel(
+            status === 'published' ? effectiveScheduledAt || nowIso : '',
+            status
+          );
 
     return this.updateArticleAsync(id, {
       status,
       publishedAt: displayPublished,
+      ...(status === 'published' && effectiveTimestamp
+        ? { publishedTimestamp: effectiveTimestamp }
+        : {}),
       ...(extra?.editorNote !== undefined ? { editorNote: extra.editorNote } : {}),
-      ...(extra?.scheduledAt !== undefined ? { scheduledAt: extra.scheduledAt } : {}),
+      ...(effectiveScheduledAt !== undefined ? { scheduledAt: effectiveScheduledAt } : {}),
     });
   },
 

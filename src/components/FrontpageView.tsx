@@ -951,9 +951,15 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                     <span>{heroArticle.publishedAt}</span>
                   </div>
 
+                  {heroArticle.subtitle && (
+                    <p className="mt-2.5 font-editorial text-sm sm:text-base font-semibold leading-snug text-[#C81E1E] dark:text-orange-400">
+                      {heroArticle.subtitle}
+                    </p>
+                  )}
+
                   <h1
                     onClick={() => onSelectArticle(heroArticle)}
-                    className="mt-2.5 font-editorial text-2xl sm:text-3xl font-bold leading-snug text-neutral-900 dark:text-white group-hover:text-[#C81E1E] dark:group-hover:text-orange-400 transition-colors cursor-pointer [text-wrap:balance]"
+                    className={`${heroArticle.subtitle ? 'mt-1.5' : 'mt-2.5'} font-editorial text-2xl sm:text-3xl font-bold leading-snug text-neutral-900 dark:text-white group-hover:text-[#C81E1E] dark:group-hover:text-orange-400 transition-colors cursor-pointer [text-wrap:balance]`}
                   >
                     {heroArticle.title}
                   </h1>

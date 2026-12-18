@@ -63,6 +63,11 @@ export const ArticleReaderModal: React.FC<ArticleReaderModalProps> = ({
 
         <div className="overflow-y-auto px-5 sm:px-8 py-6">
           <div className="mx-auto max-w-2xl">
+            {article.subtitle && (
+              <p className="mb-1.5 font-editorial text-sm sm:text-base font-semibold leading-snug text-[#C81E1E] dark:text-orange-400">
+                {article.subtitle}
+              </p>
+            )}
             <h1 className="font-editorial text-2xl sm:text-3xl font-bold leading-tight text-neutral-900 dark:text-white [text-wrap:balance]">
               {article.title}
             </h1>
@@ -153,7 +158,9 @@ export const EditorialInfoModal: React.FC<EditorialInfoModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xl overflow-hidden rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] text-neutral-900 dark:text-neutral-100 shadow-2xl"
+        className={`w-full ${
+          type === 'redaksi' ? 'max-w-3xl' : 'max-w-xl'
+        } overflow-hidden rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] text-neutral-900 dark:text-neutral-100 shadow-2xl`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-neutral-200 dark:border-neutral-800 px-5 py-4">
@@ -206,14 +213,257 @@ export const EditorialInfoModal: React.FC<EditorialInfoModalProps> = ({
           )}
 
           {type === 'redaksi' && (
-            <div className="space-y-3">
-              <div className="flex items-center gap-2 font-semibold text-[#C81E1E] dark:text-orange-400">
-                <Users className="h-4 w-4" />
-                <span>Informasi Pengelola Redaksi</span>
+            <div className="space-y-6">
+              {/* 2 Sertifikat Bersebelahan */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <figure className="overflow-hidden rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/60 p-2">
+                  <img
+                    src="https://hariandialog.co.id/wp-content/uploads/2026/03/Sertifikat-hariandialog.co_.id_.jpg"
+                    alt="Sertifikat hariandialog.co.id"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-auto rounded object-contain"
+                  />
+                </figure>
+                <figure className="overflow-hidden rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/60 p-2">
+                  <img
+                    src="https://hariandialog.co.id/wp-content/uploads/2026/03/Sertifikat-Surat-Kabar-Dialog.jpg"
+                    alt="Sertifikat Surat Kabar Dialog"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-auto rounded object-contain"
+                  />
+                </figure>
               </div>
-              <p className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
-                Pengelolaan berita, review naskah, dan manajemen iklan dikelola langsung melalui sistem Ruang Redaksi Harian Dialog oleh akun Wartawan, Redaktur, dan Super Admin terdaftar.
-              </p>
+
+              {/* Legalitas Kemenkumham */}
+              <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/50 p-4 text-center space-y-1">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#C81E1E] dark:text-orange-400">
+                  KEPUTUSAN MENTERI HUKUM DAN HAK ASASI MANUSIA REPUBLIK INDONESIA
+                </p>
+                <p className="font-mono-tabular text-xs font-bold text-neutral-900 dark:text-white">
+                  NOMOR AH-0012827.AH.01.10.TAHUN 2021
+                </p>
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-neutral-600 dark:text-neutral-300">
+                  TENTANG PERSETUJUAN PENYESUAIAN ANGGARAN DASAR PERSEROAN TERBATAS
+                </p>
+                <p className="pt-1 font-editorial text-base font-bold text-neutral-900 dark:text-white">
+                  PT ARAH MEDIALOG PEMBANGUNAN
+                </p>
+              </div>
+
+              {/* Box Redaksi */}
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 border-b border-neutral-200 dark:border-neutral-800 pb-2 font-bold text-[#C81E1E] dark:text-orange-400">
+                  <Users className="h-4 w-4 shrink-0" />
+                  <span>Box Redaksi hariandialogonline</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-xs leading-relaxed">
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Direktur Utama:</span>{' '}
+                    <span>Zakaria Brahmana SH.,CiA.,CLI.</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Penasihat Hukum:</span>{' '}
+                    <span>Hartono Tanuwidjaja, SH, MSi, MH,CB L,</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Pemimpin Perusahaan:</span>{' '}
+                    <span>Zakaria Brahmana. SH.,CiA.,CLI</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Management:</span>{' '}
+                    <span>Muhammad Fatur Rochman.</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Keuangan:</span>{' '}
+                    <span>Firly Rayka Dewanti</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Iklan / Adm Iklan:</span>{' '}
+                    <span>-</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Account Executive / Grafis/Masterface:</span>{' '}
+                    <span>Denny SL.</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Pemimpin Redaksi/Penanggung Jawab:</span>{' '}
+                    <span>James Tobing</span>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <span className="font-bold text-neutral-900 dark:text-white">Sidang Redaksi:</span>{' '}
+                    <span>Hendry Edward Tampubolon, James Tobing, Mulyanto SH, Rizal Fachranie</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Redaktur Eksekutif:</span>{' '}
+                    <span>Mulyanto SH.</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Redaktur/Editing:</span>{' '}
+                    <span>Henri Edward Tampubolon.</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Sekretariat Redaksi:</span>{' '}
+                    <span>Muhammad Faturohman</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Wartawan Jakarta:</span>{' '}
+                    <span>Rizal Fachranie, Ramal Siburian, Henri Edward Tampubolon</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">IT:</span>{' '}
+                    <span>Muhammad Fatur Rochman.</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Produksi:</span>{' '}
+                    <span>Widodo.</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Perwakilan & Biro Daerah */}
+              <div className="space-y-3">
+                <h3 className="border-b border-neutral-200 dark:border-neutral-800 pb-2 text-xs font-bold uppercase tracking-wider text-[#C81E1E] dark:text-orange-400">
+                  DAERAH
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-xs leading-relaxed">
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Sumatera Utara:</span>{' '}
+                    <span>Emmar Pasaribu (KA Perwakilan), Jhonny Adolf Pasaribu, Sahat Silalahi.</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Deli Serdang:</span>{' '}
+                    <span>Hanter Manalu</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Kab. Pakpak Bharat:</span>{' '}
+                    <span>–</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Langkat:</span>{' '}
+                    <span>Gopal Hutabarat</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Labuhan Batu:</span>{' '}
+                    <span>Khairul Amri (Kabiro Kab Batubara).</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">TabagSel (Kabiro Padang Sidempuan):</span>{' '}
+                    <span>Rivool Weyn A,Md.</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Doloksangul:</span>{' '}
+                    <span>-</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Jambi:</span>{' '}
+                    <span>Riden Sirait. BE.</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Sumatera Selatan/Ogan Komering:</span>{' '}
+                    <span>Toyo Ciputra</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Musirawas:</span>{' '}
+                    <span>–.</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Wajo:</span>{' '}
+                    <span>Eddy Wulyawan</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Padang:</span>{' '}
+                    <span>Mulhidin (Ka Perwakilan)</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Bengkulu:</span>{' '}
+                    <span>–</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Belitung:</span>{' '}
+                    <span>Fibin Aquarius Jayasyah SE (Ka. Biro)</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Banten:</span>{' '}
+                    <span>(Kabiro Banten).</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Tangerang:</span>{' '}
+                    <span>Andy Wijaya.</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Tangerang Selatan:</span>{' '}
+                    <span>Agus.Pasaribu.</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Kab Tigaraksa (Kab Bogor):</span>{' '}
+                    <span>Lakmin Mulak Boang Manalu.</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Biro Bekasi Kota:</span>{' '}
+                    <span>Malih.</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Indramayu:</span>{' '}
+                    <span>Dadang</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Kab Bandung:</span>{' '}
+                    <span>-</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Bandung Barat:</span>{' '}
+                    <span>Nandang Sutasoma, Muhamad Septyan Permana</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Kab Cirebon:</span>{' '}
+                    <span>Budhi S Pratomo</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Majalengka:</span>{' '}
+                    <span>–</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Bogor Kota:</span>{' '}
+                    <span>–</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Kab Bogor:</span>{' '}
+                    <span>Lakmin Mulak Manalu.</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Depok:</span>{' '}
+                    <span>–</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Karawang:</span>{' '}
+                    <span>Anton Suhendra</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Demak/Grobogan:</span>{' '}
+                    <span>A. Subekani.</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-neutral-900 dark:text-white">Bali:</span>{' '}
+                    <span>Simon Sanur Rykkoh, Nani Laksmy.</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Alamat Redaksi, Rekening, Penerbit & Ketentuan */}
+              <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/50 p-4 space-y-2.5 text-xs leading-relaxed">
+                <p className="font-bold uppercase tracking-wider text-[#C81E1E] dark:text-orange-400">
+                  ALAMAT REDAKSI / TATA USAHA / IKLAN
+                </p>
+                <p className="text-neutral-800 dark:text-neutral-200">
+                  Jl Binawarga No 4 Kalibata, Jakarta Selatan 12750 · Telp. (021) 79193461 · Faks (021) 7946448 · WA 0852-1954-4881 · Mandiri Norek 124-00-1310665-4
+                </p>
+                <p className="font-semibold text-neutral-900 dark:text-white">
+                  Penerbit: PT Arah Medialog Pembangunan
+                </p>
+                <p className="text-neutral-600 dark:text-neutral-300">
+                  Wartawan hariandialog.co.id dibekali Kartu Pers dan tercantum namanya di Boks Redaksi. Semua naskah yang dikirim ke Redaksi menjadi milik Dialog. Semua isi artikel/tulisan yang berasal dari luar sepenuhnya tanggung jawab penulis.
+                </p>
+              </div>
             </div>
           )}
 

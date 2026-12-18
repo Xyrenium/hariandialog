@@ -684,6 +684,12 @@ export const SwipeNewsView: React.FC<SwipeNewsViewProps> = ({
                         </span>
                       </div>
 
+                      {currentSlide.article.subtitle && (
+                        <p className="-mb-1.5 text-xs sm:text-[13px] font-semibold leading-snug text-orange-200 line-clamp-2">
+                          {currentSlide.article.subtitle}
+                        </p>
+                      )}
+
                       <h2 className="font-editorial text-xl sm:text-[22px] font-bold leading-snug text-white [text-wrap:balance]">
                         {currentSlide.article.title}
                       </h2>

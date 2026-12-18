@@ -18,6 +18,9 @@ import {
   Plus,
   ChevronLeft,
   ChevronRight,
+  Calendar,
+  RotateCcw,
+  Loader2,
 } from 'lucide-react';
 import { Article, ArticleStatus, NewsCategory, UserRole } from '../../types/news';
 import { NEWS_CATEGORIES } from '../../data/editorialConfig';
@@ -45,6 +48,21 @@ interface ThumbnailItem {
 const MAX_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
 const MAX_THUMBNAILS = 4;
 
+function toDateTimeLocalValue(input: Date | number | string): string {
+  const date = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(date.getTime())) return toDateTimeLocalValue(new Date());
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
+    date.getHours()
+  )}:${pad(date.getMinutes())}`;
+}
+
+function getTodayEndDateTimeLocal(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T23:59`;
+}
+
 function readFilePreview(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -68,8 +86,12 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
   onSaveArticle,
 }) => {
   const [title, setTitle] = useState('');
+  const [subtitle, setSubtitle] = useState('');
   const [category, setCategory] = useState<NewsCategory | ''>('');
   const [author, setAuthor] = useState(defaultAuthor);
+  const [publishDateTime, setPublishDateTime] = useState<string>(() =>
+    toDateTimeLocalValue(new Date())
+  );
   const [tagsInput, setTagsInput] = useState('');
   const [thumbnails, setThumbnails] = useState<ThumbnailItem[]>([]);
   const [imageUrlInput, setImageUrlInput] = useState<string>('');
@@ -78,13 +100,18 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
   const [swipeSummary, setSwipeSummary] = useState('');
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [rewriteError, setRewriteError] = useState<string | null>(null);
+  const [isRewriting, setIsRewriting] = useState(false);
+  const [previousBodyBeforeRewrite, setPreviousBodyBeforeRewrite] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
   const resetForm = () => {
     setTitle('');
+    setSubtitle('');
     setCategory('');
     setAuthor(defaultAuthor);
+    setPublishDateTime(toDateTimeLocalValue(new Date()));
     setTagsInput('');
     setThumbnails([]);
     setImageUrlInput('');
@@ -94,13 +121,23 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
     setFormErrors({});
     setUploadError(null);
     setSubmitError(null);
+    setRewriteError(null);
+    setPreviousBodyBeforeRewrite(null);
   };
 
   useEffect(() => {
     if (editingArticle) {
       setTitle(editingArticle.title);
+      setSubtitle(editingArticle.subtitle || '');
       setCategory(editingArticle.category);
       setAuthor(editingArticle.author);
+      const existingTs =
+        editingArticle.scheduledAt && !Number.isNaN(Date.parse(editingArticle.scheduledAt))
+          ? Date.parse(editingArticle.scheduledAt)
+          : editingArticle.publishedTimestamp && editingArticle.publishedTimestamp > 0
+          ? editingArticle.publishedTimestamp
+          : Date.now();
+      setPublishDateTime(toDateTimeLocalValue(existingTs));
       setTagsInput(editingArticle.tags.join(', '));
 
       const existingImages = Array.from(
@@ -128,6 +165,8 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
       setFormErrors({});
       setUploadError(null);
       setSubmitError(null);
+      setRewriteError(null);
+      setPreviousBodyBeforeRewrite(null);
     } else {
       resetForm();
     }
@@ -244,6 +283,62 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
     setBody((prev) => (prev ? `${prev}\n\n${snippet}` : snippet));
   };
 
+  const handleRewriteBody = async () => {
+    setRewriteError(null);
+    if (isRewriting) return;
+
+    const trimmedBody = body.trim();
+    if (trimmedBody.length < 30) {
+      setRewriteError(
+        'Tempel atau tulis isi naskah berita minimal 30 karakter terlebih dahulu sebelum menggunakan Tulis Ulang.'
+      );
+      return;
+    }
+
+    setIsRewriting(true);
+    try {
+      const response = await fetch('/api/gemini/rewrite', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: title.trim(),
+          subtitle: subtitle.trim(),
+          category,
+          content: trimmedBody,
+        }),
+      });
+
+      const data = (await response.json().catch(() => ({}))) as {
+        rewrittenText?: string;
+        message?: string;
+      };
+
+      if (!response.ok || !data.rewrittenText) {
+        setRewriteError(
+          data.message || 'Gagal menulis ulang naskah berita. Silakan coba lagi.'
+        );
+        return;
+      }
+
+      setPreviousBodyBeforeRewrite(body);
+      setBody(data.rewrittenText);
+      setFormErrors((prev) => ({ ...prev, body: '' }));
+    } catch {
+      setRewriteError(
+        'Tidak dapat terhubung ke layanan tulis ulang otomatis. Periksa koneksi dan coba kembali.'
+      );
+    } finally {
+      setIsRewriting(false);
+    }
+  };
+
+  const handleUndoRewrite = () => {
+    if (previousBodyBeforeRewrite === null) return;
+    setBody(previousBodyBeforeRewrite);
+    setPreviousBodyBeforeRewrite(null);
+    setRewriteError(null);
+  };
+
   const autoGenerateSwipeSummary = () => {
     const cleaned = body.replace(/\n+/g, ' ').trim();
     if (!cleaned && !title.trim()) {
@@ -270,6 +365,9 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
     }
     if (!author.trim() || author.trim().length < 2) {
       errors.author = 'Nama penulis wajib diisi.';
+    }
+    if (!publishDateTime || Number.isNaN(Date.parse(publishDateTime))) {
+      errors.publishDateTime = 'Tanggal & jam tayang tidak valid.';
     }
     if (!body.trim() || body.trim().length < 30) {
       errors.body = 'Isi naskah berita wajib diisi (minimal 30 karakter).';
@@ -328,12 +426,22 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
       item.file ? '' : item.previewUrl
     );
     const primaryPreview = finalThumbnails[0]?.previewUrl || null;
+    const parsedPublishMs = Date.parse(publishDateTime);
+    const effectivePublishMs = Number.isNaN(parsedPublishMs) ? Date.now() : parsedPublishMs;
+    const effectivePublishIso = new Date(effectivePublishMs).toISOString();
+    const formattedPublishDate = new Intl.DateTimeFormat('id-ID', {
+      timeZone: 'Asia/Jakarta',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }).format(new Date(effectivePublishMs));
 
     setIsSubmitting(true);
     try {
       await onSaveArticle(
         {
           title: title.trim(),
+          subtitle: subtitle.trim(),
           category,
           status: targetStatus,
           author: author.trim(),
@@ -345,10 +453,12 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
               : 'Pemimpin Redaksi',
           publishedAt:
             targetStatus === 'published'
-              ? 'Baru Tayang'
+              ? formattedPublishDate
               : targetStatus === 'draft'
               ? 'Draft'
               : 'Menunggu Review',
+          publishedTimestamp: effectivePublishMs,
+          scheduledAt: effectivePublishIso,
           readTime: `${readMinutes} mnt baca`,
           imageUrl: primaryPreview,
           imageUrls: existingImageUrlsPayload,
@@ -398,6 +508,12 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
 
   const charCount = swipeSummary.length;
   const primaryThumb = thumbnails[0]?.previewUrl || '';
+  const todayEndLocal = getTodayEndDateTimeLocal();
+  const todayYmd = todayEndLocal.slice(0, 10);
+  const selectedYmd = publishDateTime.slice(0, 10);
+  const isBackdated = Boolean(selectedYmd && selectedYmd < todayYmd);
+  const maxPublishAttr =
+    publishDateTime && publishDateTime > todayEndLocal ? undefined : todayEndLocal;
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
@@ -435,6 +551,23 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
         )}
 
         <div className="space-y-4">
+          <div>
+            <label
+              htmlFor="article-subtitle"
+              className="block text-xs font-bold text-neutral-800 dark:text-neutral-200 mb-1.5"
+            >
+              Subjudul Berita (Opsional)
+            </label>
+            <input
+              id="article-subtitle"
+              type="text"
+              value={subtitle}
+              onChange={(e) => setSubtitle(e.target.value)}
+              placeholder="Tulis subjudul singkat di atas judul utama (opsional)..."
+              className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 px-3.5 py-2 text-xs font-medium text-neutral-900 dark:text-white focus:border-[#C81E1E] focus:outline-none"
+            />
+          </div>
+
           <div>
             <label className="block text-xs font-bold text-neutral-800 dark:text-neutral-200 mb-1.5">
               Judul Berita Utama *
@@ -514,6 +647,63 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
                 </p>
               )}
             </div>
+          </div>
+
+          <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/40 p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="article-publish-datetime"
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-neutral-800 dark:text-neutral-200"
+              >
+                <Calendar className="h-3.5 w-3.5 text-[#C81E1E]" />
+                <span>Tanggal &amp; Jam Tayang</span>
+              </label>
+              <div className="flex items-center gap-2">
+                {isBackdated ? (
+                  <span className="rounded bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                    Tanggal Mundur (Backdate)
+                  </span>
+                ) : (
+                  <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                    Tanggal Hari Ini
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPublishDateTime(toDateTimeLocalValue(new Date()));
+                    setFormErrors((prev) => ({ ...prev, publishDateTime: '' }));
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-[11px] font-semibold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Reset Hari Ini</span>
+                </button>
+              </div>
+            </div>
+            <input
+              id="article-publish-datetime"
+              type="datetime-local"
+              value={publishDateTime}
+              max={maxPublishAttr}
+              onChange={(e) => {
+                setPublishDateTime(e.target.value);
+                setFormErrors((prev) => ({ ...prev, publishDateTime: '' }));
+              }}
+              className={`w-full sm:max-w-xs rounded-lg border bg-white dark:bg-neutral-900 px-3 py-2 text-xs font-semibold text-neutral-900 dark:text-white focus:outline-none ${
+                formErrors.publishDateTime
+                  ? 'border-rose-500'
+                  : 'border-neutral-200 dark:border-neutral-700 focus:border-[#C81E1E]'
+              }`}
+            />
+            <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+              Otomatis terisi tanggal &amp; jam hari ini. Ubah ke tanggal sebelumnya jika ingin menyesuaikan arsip tanggal mundur.
+            </p>
+            {formErrors.publishDateTime && (
+              <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+                {formErrors.publishDateTime}
+              </p>
+            )}
           </div>
 
           {/* Multi-Thumbnail Upload (Opsional, 0 - 4 gambar, Auto-Slide jika > 1) */}
@@ -687,7 +877,34 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
               <span className="text-[11px] font-bold text-neutral-600 dark:text-neutral-300">
                 Isi Naskah Berita *
               </span>
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={isRewriting || isSubmitting}
+                  onClick={handleRewriteBody}
+                  title="Tulis ulang (parafrase) naskah berita yang ditempel dengan gaya jurnalistik"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-gradient-to-r from-[#C81E1E] to-[#F97316] px-2.5 py-1 text-[11px] font-bold text-white shadow-xs hover:brightness-110 transition-all disabled:opacity-60 cursor-pointer"
+                >
+                  {isRewriting ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3 w-3" />
+                  )}
+                  <span>{isRewriting ? 'Menulis ulang...' : 'Tulis Ulang'}</span>
+                </button>
+                {previousBodyBeforeRewrite !== null && (
+                  <button
+                    type="button"
+                    disabled={isRewriting}
+                    onClick={handleUndoRewrite}
+                    title="Kembalikan naskah sebelum ditulis ulang"
+                    className="inline-flex items-center gap-1 rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-2 py-1 text-[11px] font-semibold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>Kembalikan Asli</span>
+                  </button>
+                )}
+                <span className="mx-0.5 h-4 w-px bg-neutral-300 dark:bg-neutral-700" aria-hidden="true" />
                 <button
                   type="button"
                   title="Sisipkan penekanan"
@@ -733,17 +950,28 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
             <textarea
               rows={8}
               value={body}
+              disabled={isRewriting}
               onChange={(e) => {
                 setBody(e.target.value);
                 setFormErrors((prev) => ({ ...prev, body: '' }));
+                if (rewriteError) setRewriteError(null);
               }}
-              placeholder="Tulis isi artikel berita secara lengkap. Pisahkan antar paragraf dengan tombol Enter..."
-              className={`w-full rounded-b-lg border bg-neutral-50 dark:bg-neutral-900 p-3.5 text-sm leading-relaxed text-neutral-900 dark:text-white focus:outline-none ${
+              placeholder="Tulis atau tempel naskah berita di sini. Klik 'Tulis Ulang' untuk memparafrase otomatis..."
+              className={`w-full rounded-b-lg border bg-neutral-50 dark:bg-neutral-900 p-3.5 text-sm leading-relaxed text-neutral-900 dark:text-white focus:outline-none disabled:opacity-70 ${
                 formErrors.body
                   ? 'border-rose-500'
                   : 'border-neutral-200 dark:border-neutral-700 focus:border-[#C81E1E]'
               }`}
             />
+            {rewriteError && (
+              <div
+                role="alert"
+                className="mt-1.5 flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs font-medium text-rose-700 dark:text-rose-300"
+              >
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>{rewriteError}</span>
+              </div>
+            )}
             {formErrors.body && (
               <p className="mt-1 text-xs font-semibold text-rose-600 dark:text-rose-400">
                 {formErrors.body}
@@ -827,7 +1055,12 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
                 <span className="text-[10px] font-bold uppercase tracking-wider text-orange-400">
                   {category || 'KATEGORI BERITA'}
                 </span>
-                <p className="mt-1 font-editorial text-base font-bold leading-snug line-clamp-2">
+                {subtitle.trim() && (
+                  <p className="mt-1 text-[11px] font-semibold text-orange-200 line-clamp-1">
+                    {subtitle.trim()}
+                  </p>
+                )}
+                <p className="mt-0.5 font-editorial text-base font-bold leading-snug line-clamp-2">
                   {title || 'Judul Berita...'}
                 </p>
                 <div className="mt-2 flex items-start gap-1.5 rounded-lg bg-black/50 p-2.5 text-[11px] text-neutral-200 backdrop-blur-xs">

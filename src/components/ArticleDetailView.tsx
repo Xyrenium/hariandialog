@@ -218,7 +218,13 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
                 <span>{resolvedArticle.publishedAt}</span>
               </div>
 
-              <h1 className="mt-3 font-editorial text-2xl sm:text-4xl font-bold leading-tight text-neutral-900 dark:text-white [text-wrap:balance]">
+              {resolvedArticle.subtitle && (
+                <p className="mt-3 font-editorial text-base sm:text-lg font-semibold leading-snug text-[#C81E1E] dark:text-orange-400">
+                  {resolvedArticle.subtitle}
+                </p>
+              )}
+
+              <h1 className={`${resolvedArticle.subtitle ? 'mt-1.5' : 'mt-3'} font-editorial text-2xl sm:text-4xl font-bold leading-tight text-neutral-900 dark:text-white [text-wrap:balance]`}>
                 {resolvedArticle.title}
               </h1>
 

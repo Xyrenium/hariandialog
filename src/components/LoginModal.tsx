@@ -73,7 +73,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   onClose,
   onLogin,
 }) => {
-  const [authMode, setAuthMode] = useState<'register' | 'login'>('register');
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [selectedRole, setSelectedRole] = useState<UserRole>('super_admin');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -85,6 +85,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    setAuthMode('login');
     setErrorMsg(null);
     setInfoMsg(null);
     initSupabaseRuntime().catch(() => {});
@@ -204,23 +205,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
         <form onSubmit={handleSubmit} className="p-6 space-y-5 max-h-[85vh] overflow-y-auto">
 
-          {/* Switch Daftar vs Masuk */}
+          {/* Switch Masuk vs Daftar */}
           <div className="grid grid-cols-2 gap-2 rounded-xl bg-neutral-100 dark:bg-neutral-900 p-1">
-            <button
-              type="button"
-              onClick={() => {
-                setAuthMode('register');
-                setErrorMsg(null);
-              }}
-              className={`flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-bold transition-colors cursor-pointer ${
-                authMode === 'register'
-                  ? 'bg-white dark:bg-[#111827] text-neutral-900 dark:text-white shadow-xs'
-                  : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-800'
-              }`}
-            >
-              <UserPlus className="h-3.5 w-3.5" />
-              <span>Daftar Akun Baru</span>
-            </button>
             <button
               type="button"
               onClick={() => {
@@ -235,6 +221,21 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             >
               <LogIn className="h-3.5 w-3.5" />
               <span>Masuk Redaksi</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('register');
+                setErrorMsg(null);
+              }}
+              className={`flex items-center justify-center gap-2 rounded-lg py-2 text-xs font-bold transition-colors cursor-pointer ${
+                authMode === 'register'
+                  ? 'bg-white dark:bg-[#111827] text-neutral-900 dark:text-white shadow-xs'
+                  : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-800'
+              }`}
+            >
+              <UserPlus className="h-3.5 w-3.5" />
+              <span>Daftar Akun Baru</span>
             </button>
           </div>
 
