@@ -103,7 +103,14 @@ function normalizeCandidateImageUrl(raw: unknown, supabaseUrl: string): string {
       return u.toString();
     }
   } catch {
-    // Ignore invalid URL
+    try {
+      const u = new URL(encodeURI(val));
+      if (u.protocol === 'http:' || u.protocol === 'https:') {
+        return u.toString();
+      }
+    } catch {
+      // Ignore invalid URL
+    }
   }
   return '';
 }
@@ -356,6 +363,13 @@ export function injectOgMetaIntoHtml(html: string, meta: OgMetadata): string {
           description: meta.description,
         };
 
+  const inferImageMime = (url: string): string => {
+    if (/\.png(\?|#|$)/i.test(url)) return 'image/png';
+    if (/\.webp(\?|#|$)/i.test(url)) return 'image/webp';
+    if (/\.gif(\?|#|$)/i.test(url)) return 'image/gif';
+    return 'image/jpeg';
+  };
+
   const headTags = [
     `<title>${safeTitle}</title>`,
     `<meta name="title" content="${safeTitle}" />`,
@@ -375,6 +389,7 @@ export function injectOgMetaIntoHtml(html: string, meta: OgMetadata): string {
     `<meta property="og:description" content="${safeDesc}" />`,
     `<meta property="og:image" content="${safeImg}" />`,
     `<meta property="og:image:secure_url" content="${safeImg}" />`,
+    `<meta property="og:image:type" content="${inferImageMime(meta.imageUrl)}" />`,
     `<meta property="og:image:width" content="1200" />`,
     `<meta property="og:image:height" content="630" />`,
     `<meta property="og:image:alt" content="${safeAlt}" />`,

@@ -192,15 +192,8 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
     window.setTimeout(() => setCopied(false), 2000);
   };
 
-  const shareWhatsApp = () => {
-    const url = `https://wa.me/?text=${encodeURIComponent(`${resolvedArticle.title} — Baca selengkapnya: ${articleUrl}`)}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
-  };
-
-  const shareX = () => {
-    const url = `https://twitter.com/intent/tweet?text=${encodeURIComponent(resolvedArticle.title)}&url=${encodeURIComponent(articleUrl)}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
-  };
+  const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(`${resolvedArticle.title}\n\n${articleUrl}`)}`;
+  const xShareUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(resolvedArticle.title)}&url=${encodeURIComponent(articleUrl)}`;
 
   // Split content to inject In-Article AdSense slot safely in the middle
   const midIndex = Math.max(1, Math.floor(resolvedArticle.content.length / 2));
@@ -333,22 +326,26 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
 
                 {/* Share Buttons: WhatsApp, X, Copy Link + Swipe CTA */}
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    onClick={shareWhatsApp}
+                  <a
+                    href={whatsappShareUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     aria-label="Bagikan ke WhatsApp"
                     className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/20 transition-colors cursor-pointer"
                   >
                     <MessageCircle className="h-3.5 w-3.5" />
                     <span>WhatsApp</span>
-                  </button>
-                  <button
-                    onClick={shareX}
+                  </a>
+                  <a
+                    href={xShareUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     aria-label="Bagikan ke X"
                     className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-800 px-2.5 py-1.5 text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-colors cursor-pointer"
                   >
                     <Share2 className="h-3.5 w-3.5" />
                     <span>Bagikan ke X</span>
-                  </button>
+                  </a>
                   <button
                     onClick={handleCopyLink}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 px-2.5 py-1.5 text-xs font-semibold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"

@@ -173,23 +173,19 @@ async function compressImageBlob(
     ctx.drawImage(img, 0, 0, width, height);
 
     const usePng = file.type === 'image/png' && file.size <= maxBytes;
-    const targetMime = usePng ? 'image/png' : 'image/webp';
-    const targetExt = usePng ? 'png' : 'webp';
+    const targetMime = usePng ? 'image/png' : 'image/jpeg';
 
     const toBlobAsync = (mime: string, quality?: number) =>
       new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, mime, quality));
 
-    let candidate = await toBlobAsync(targetMime, 0.86);
+    let candidate = await toBlobAsync(targetMime, 0.88);
     if (!candidate || candidate.type === 'image/png') {
-      candidate = await toBlobAsync('image/jpeg', 0.84);
+      candidate = await toBlobAsync('image/jpeg', 0.86);
     }
 
     if (candidate && candidate.size > maxBytes) {
-      for (const q of [0.72, 0.58, 0.45]) {
-        const smaller = await toBlobAsync(
-          candidate.type === 'image/webp' ? 'image/webp' : 'image/jpeg',
-          q
-        );
+      for (const q of [0.75, 0.62, 0.48]) {
+        const smaller = await toBlobAsync('image/jpeg', q);
         if (smaller) {
           candidate = smaller;
           if (smaller.size <= maxBytes) break;
