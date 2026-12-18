@@ -19,7 +19,63 @@ function cleanRawString(raw: string): string {
 }
 
 /**
- * Menormalkan berbagai format URL/path thumbnail hasil migrasi (WordPress, Supabase, HTTP lama, atau relatif)
+ * Mengekstrak File ID dari berbagai format tautan Google Drive:
+ * - https://drive.google.com/file/d/<ID>/view?usp=sharing
+ * - https://drive.google.com/open?id=<ID>
+ * - https://drive.google.com/uc?id=<ID>&export=view
+ * - https://drive.google.com/thumbnail?id=<ID>&sz=w1600
+ * - https://docs.google.com/uc?id=<ID>
+ * - https://lh3.googleusercontent.com/d/<ID>
+ */
+export function extractGoogleDriveFileId(rawUrl: string): string | null {
+  const cleaned = cleanRawString(rawUrl);
+  if (!cleaned) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(cleaned.startsWith('//') ? `https:${cleaned}` : cleaned);
+  } catch {
+    return null;
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  const isDriveHost =
+    host === 'drive.google.com' ||
+    host === 'docs.google.com' ||
+    host === 'drive.usercontent.google.com' ||
+    host === 'lh3.googleusercontent.com';
+
+  if (!isDriveHost) return null;
+
+  if (host === 'lh3.googleusercontent.com') {
+    const match = parsed.pathname.match(/^\/d\/([a-zA-Z0-9_-]{10,})/);
+    return match?.[1] || null;
+  }
+
+  const filePathMatch = parsed.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/);
+  if (filePathMatch?.[1]) {
+    return filePathMatch[1];
+  }
+
+  const dMatch = parsed.pathname.match(/\/d\/([a-zA-Z0-9_-]{10,})/);
+  if (dMatch?.[1]) {
+    return dMatch[1];
+  }
+
+  const queryId = parsed.searchParams.get('id');
+  if (queryId && /^[a-zA-Z0-9_-]{10,}$/.test(queryId.trim())) {
+    return queryId.trim();
+  }
+
+  return null;
+}
+
+export function toGoogleDriveDirectImageUrl(fileId: string): string {
+  return `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}=w1600`;
+}
+
+/**
+ * Menormalkan berbagai format URL/path thumbnail hasil migrasi (WordPress, Supabase, Google Drive, HTTP lama, atau relatif)
  * menjadi URL valid yang siap dimuat oleh browser.
  */
 export function normalizeMigratedImageUrl(
@@ -71,6 +127,12 @@ export function normalizeMigratedImageUrl(
     val = val.replace(/^http:\/\//i, 'https://');
   } else if (/^http:\/\/[^/]+\.supabase\.co\//i.test(val)) {
     val = val.replace(/^http:\/\//i, 'https://');
+  }
+
+  // Konversi otomatis tautan berbagi Google Drive menjadi URL gambar langsung
+  const driveFileId = extractGoogleDriveFileId(val);
+  if (driveFileId) {
+    return toGoogleDriveDirectImageUrl(driveFileId);
   }
 
   try {
@@ -209,6 +271,21 @@ export function buildImageCandidates(rawUrl: string): string[] {
     normalized.startsWith('/')
   ) {
     return [normalized];
+  }
+
+  const driveFileId = extractGoogleDriveFileId(normalized);
+  if (driveFileId) {
+    const directLh3 = toGoogleDriveDirectImageUrl(driveFileId);
+    const thumbUrl = `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveFileId)}&sz=w1600`;
+    const ucDownloadUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(driveFileId)}`;
+    return Array.from(
+      new Set([
+        directLh3,
+        thumbUrl,
+        `/api/proxy-image?url=${encodeURIComponent(directLh3)}`,
+        `/api/proxy-image?url=${encodeURIComponent(ucDownloadUrl)}`,
+      ])
+    );
   }
 
   const candidates: string[] = [];

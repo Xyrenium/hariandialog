@@ -20,9 +20,39 @@ import {
   getWibTodayIso,
   parseYouTubeInfo,
   sanitizeSponsorHttpUrl,
+  sanitizeSponsorImageUrl,
 } from '../../utils/sponsorUtils';
+import {
+  buildImageCandidates,
+  extractGoogleDriveFileId,
+} from '../../utils/imageUtils';
 import { isSupportedImageFile } from '../../lib/supabase';
 import { SponsorBannerMedia } from '../SponsorBannerMedia';
+
+const BannerListThumb: React.FC<{ src: string; alt: string }> = ({ src, alt }) => {
+  const [attempt, setAttempt] = useState(0);
+  const candidates = React.useMemo(() => buildImageCandidates(src), [src]);
+  useEffect(() => {
+    setAttempt(0);
+  }, [src]);
+  const activeSrc = candidates[attempt] || '';
+  if (!activeSrc) {
+    return (
+      <div className="flex h-12 w-full items-center justify-center text-[10px] text-neutral-400">
+        Media
+      </div>
+    );
+  }
+  return (
+    <img
+      src={activeSrc}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      onError={() => setAttempt((prev) => prev + 1)}
+      className="block w-full h-auto max-h-20 object-contain"
+    />
+  );
+};
 
 interface AdManagerPanelProps {
   adSettings: AdSettings;
@@ -163,13 +193,14 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
         active: true,
       };
     }
-    if (mediaSource === 'url' && sanitizeSponsorHttpUrl(externalImageUrl)) {
+    const normalizedExternalUrl = sanitizeSponsorImageUrl(externalImageUrl);
+    if (mediaSource === 'url' && normalizedExternalUrl) {
       return {
         id: 'preview',
         title: internalLabel,
         clientName: internalLabel,
         mediaType: 'image',
-        imageUrl: sanitizeSponsorHttpUrl(externalImageUrl),
+        imageUrl: normalizedExternalUrl,
         targetUrl,
         position,
         startDate,
@@ -204,12 +235,11 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
       setFormError('Silakan pilih file gambar banner terlebih dahulu.');
       return;
     }
-    if (mediaSource === 'url') {
-      const cleanImg = sanitizeSponsorHttpUrl(externalImageUrl);
-      if (!cleanImg) {
-        setFormError('Masukkan link gambar eksternal yang valid (http:// atau https://).');
-        return;
-      }
+    const cleanExternalImg =
+      mediaSource === 'url' ? sanitizeSponsorImageUrl(externalImageUrl) : '';
+    if (mediaSource === 'url' && !cleanExternalImg) {
+      setFormError('Masukkan link gambar eksternal atau link Google Drive yang valid.');
+      return;
     }
     if (mediaSource === 'youtube' && !parsedYouTube) {
       setFormError(
@@ -240,7 +270,7 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
             mediaSource === 'upload'
               ? uploadedImage
               : mediaSource === 'url'
-              ? sanitizeSponsorHttpUrl(externalImageUrl)
+              ? cleanExternalImg
               : parsedYouTube?.thumbnailUrl || '',
           youtubeUrl: mediaSource === 'youtube' ? youtubeUrl.trim() : '',
           targetUrl: cleanTargetUrl ? sanitizeSponsorHttpUrl(cleanTargetUrl) : '',
@@ -367,11 +397,9 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
                     {/* Proportional Media Thumbnail */}
                     <div className="relative w-24 sm:w-28 shrink-0 overflow-hidden rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-950 flex items-center justify-center">
                       {b.imageUrl ? (
-                        <img
+                        <BannerListThumb
                           src={b.imageUrl}
                           alt={b.clientName || 'Banner Sponsor'}
-                          referrerPolicy="no-referrer"
-                          className="block w-full h-auto max-h-20 object-contain"
                         />
                       ) : (
                         <div className="flex h-12 w-full items-center justify-center text-[10px] text-neutral-400">
@@ -699,14 +727,23 @@ export const AdManagerPanel: React.FC<AdManagerPanelProps> = ({
           )}
 
           {mediaSource === 'url' && (
-            <div>
+            <div className="space-y-1.5">
               <input
                 type="url"
                 value={externalImageUrl}
                 onChange={(e) => setExternalImageUrl(e.target.value)}
-                placeholder="https://contoh.com/banner-promo.png"
+                placeholder="Tempel link gambar atau link Google Drive (https://drive.google.com/file/d/...)"
                 className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 px-3 py-2 font-mono text-xs text-neutral-900 dark:text-white"
               />
+              {extractGoogleDriveFileId(externalImageUrl) ? (
+                <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                  Link Google Drive terdeteksi — otomatis dikonversi menjadi gambar langsung. Pastikan akses file disetel ke &quot;Siapa saja yang memiliki link&quot;.
+                </p>
+              ) : (
+                <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                  Mendukung URL gambar langsung maupun link berbagi Google Drive (pastikan akses file disetel ke &quot;Siapa saja yang memiliki link&quot;).
+                </p>
+              )}
             </div>
           )}
 

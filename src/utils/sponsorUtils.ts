@@ -1,4 +1,5 @@
 import { SponsorBanner } from '../types/news';
+import { normalizeMigratedImageUrl } from './imageUtils';
 
 export function sanitizeSponsorHttpUrl(raw?: string | null): string {
   if (!raw || typeof raw !== 'string') return '';
@@ -13,6 +14,12 @@ export function sanitizeSponsorHttpUrl(raw?: string | null): string {
     // Invalid URL
   }
   return '';
+}
+
+export function sanitizeSponsorImageUrl(raw?: string | null): string {
+  const cleanHttp = sanitizeSponsorHttpUrl(raw);
+  if (!cleanHttp) return '';
+  return normalizeMigratedImageUrl(cleanHttp) || cleanHttp;
 }
 
 export function getWibTodayIso(now: Date = new Date()): string {

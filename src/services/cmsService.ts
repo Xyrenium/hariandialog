@@ -31,6 +31,7 @@ import {
 import {
   extractImagesFromHtmlContent,
   extractImageUrlsFromValue,
+  normalizeMigratedImageUrl,
 } from '../utils/imageUtils';
 import {
   cleanMigratedHtmlToParagraphs,
@@ -2623,7 +2624,9 @@ export const cmsService = {
         const uploaded = await uploadNewsImage(bannerFile, 'ads');
         imageUrl = uploaded.url;
       } else if (imageUrl) {
-        const validImgUrl = imageUrl.startsWith('data:') ? imageUrl : sanitizeHttpUrl(imageUrl);
+        const validImgUrl = imageUrl.startsWith('data:')
+          ? imageUrl
+          : normalizeMigratedImageUrl(imageUrl) || sanitizeHttpUrl(imageUrl);
         if (!validImgUrl) {
           throw new Error('Link gambar banner harus diawali http:// atau https://.');
         }

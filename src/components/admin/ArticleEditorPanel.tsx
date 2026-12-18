@@ -25,6 +25,36 @@ import {
 import { Article, ArticleStatus, NewsCategory, UserRole } from '../../types/news';
 import { NEWS_CATEGORIES } from '../../data/editorialConfig';
 import { sanitizeHttpUrl } from '../../services/cmsService';
+import {
+  buildImageCandidates,
+  extractGoogleDriveFileId,
+  normalizeMigratedImageUrl,
+} from '../../utils/imageUtils';
+
+const ThumbnailPreviewImg: React.FC<{ src: string; alt: string }> = ({ src, alt }) => {
+  const [attempt, setAttempt] = useState(0);
+  const candidates = React.useMemo(() => buildImageCandidates(src), [src]);
+  useEffect(() => {
+    setAttempt(0);
+  }, [src]);
+  const activeSrc = candidates[attempt] || '';
+  if (!activeSrc) {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center bg-neutral-100 dark:bg-neutral-900 p-2 text-center text-[10px] font-semibold text-rose-600 dark:text-rose-400">
+        <span>Gambar gagal dimuat. Pastikan link publik (Google Drive: Siapa saja yang memiliki link).</span>
+      </div>
+    );
+  }
+  return (
+    <img
+      src={activeSrc}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      onError={() => setAttempt((prev) => prev + 1)}
+      className="h-full w-full object-cover"
+    />
+  );
+};
 
 interface ArticleEditorPanelProps {
   userRole: UserRole;
@@ -230,6 +260,12 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
     }
   };
 
+  const resolveNormalizedExternalImageUrl = (rawInput: string): string => {
+    const clean = sanitizeHttpUrl(rawInput);
+    if (!clean) return '';
+    return normalizeMigratedImageUrl(clean) || clean;
+  };
+
   const handleAddExternalImageUrl = () => {
     setUploadError(null);
     const raw = imageUrlInput.trim();
@@ -240,7 +276,7 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
       return;
     }
 
-    const clean = sanitizeHttpUrl(raw);
+    const clean = resolveNormalizedExternalImageUrl(raw);
     if (!clean) {
       setUploadError('URL gambar eksternal harus diawali http:// atau https://.');
       return;
@@ -251,13 +287,14 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
       return;
     }
 
+    const isGoogleDrive = Boolean(extractGoogleDriveFileId(raw));
     setThumbnails((prev) => [
       ...prev,
       {
         id: `url-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         previewUrl: clean,
         file: null,
-        infoLabel: 'URL Eksternal',
+        infoLabel: isGoogleDrive ? 'Google Drive' : 'URL Eksternal',
       },
     ]);
     setImageUrlInput('');
@@ -377,7 +414,7 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
     } else if (swipeSummary.length > 280) {
       errors.swipeSummary = 'Ringkasan Swipe maksimal 280 karakter.';
     }
-    if (imageUrlInput.trim() && !sanitizeHttpUrl(imageUrlInput)) {
+    if (imageUrlInput.trim() && !resolveNormalizedExternalImageUrl(imageUrlInput)) {
       errors.image = 'URL gambar tidak valid. Gunakan protokol http:// atau https://.';
     }
 
@@ -392,7 +429,9 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
 
     // Sertakan URL yang belum sempat diklik "Tambah URL" jika valid
     let finalThumbnails = [...thumbnails];
-    const pendingUrl = imageUrlInput.trim() ? sanitizeHttpUrl(imageUrlInput) : '';
+    const pendingUrl = imageUrlInput.trim()
+      ? resolveNormalizedExternalImageUrl(imageUrlInput)
+      : '';
     if (
       pendingUrl &&
       finalThumbnails.length < MAX_THUMBNAILS &&
@@ -762,7 +801,7 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
                         handleAddExternalImageUrl();
                       }
                     }}
-                    placeholder="Atau tempel URL gambar eksternal (https://...)"
+                    placeholder="Tempel URL gambar atau link Google Drive (https://drive.google.com/file/d/...)"
                     className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 pl-8 pr-3 py-2 text-xs text-neutral-800 dark:text-neutral-200 focus:border-[#C81E1E] focus:outline-none disabled:opacity-50"
                   />
                 </div>
@@ -777,6 +816,16 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
                 </button>
               </div>
             </div>
+
+            {extractGoogleDriveFileId(imageUrlInput) ? (
+              <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                Link Google Drive terdeteksi — otomatis dikonversi menjadi gambar langsung. Pastikan akses file disetel ke &quot;Siapa saja yang memiliki link&quot;.
+              </p>
+            ) : (
+              <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                Mendukung upload file lokal, URL gambar langsung, atau link berbagi Google Drive (set akses file ke &quot;Siapa saja yang memiliki link&quot;).
+              </p>
+            )}
 
             {(uploadError || formErrors.image) && (
               <div className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-700 dark:text-rose-300">
@@ -793,10 +842,9 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
                     className="group relative overflow-hidden rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-200 dark:bg-neutral-800"
                   >
                     <div className="aspect-[16/10] w-full overflow-hidden">
-                      <img
+                      <ThumbnailPreviewImg
                         src={item.previewUrl}
                         alt={`Thumbnail ${idx + 1}`}
-                        className="h-full w-full object-cover"
                       />
                     </div>
                     <div className="flex items-center justify-between gap-1 bg-white/95 dark:bg-neutral-900/95 px-2 py-1 text-[10px]">

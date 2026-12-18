@@ -88,42 +88,83 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     return;
   }
 
+function extractDriveIdFromUrl(parsed: URL): string | null {
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  if (
+    host !== 'drive.google.com' &&
+    host !== 'docs.google.com' &&
+    host !== 'drive.usercontent.google.com' &&
+    host !== 'lh3.googleusercontent.com'
+  ) {
+    return null;
+  }
+  if (host === 'lh3.googleusercontent.com') {
+    const m = parsed.pathname.match(/^\/d\/([a-zA-Z0-9_-]{10,})/);
+    return m?.[1] || null;
+  }
+  const fileMatch = parsed.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/);
+  if (fileMatch?.[1]) return fileMatch[1];
+  const dMatch = parsed.pathname.match(/\/d\/([a-zA-Z0-9_-]{10,})/);
+  if (dMatch?.[1]) return dMatch[1];
+  const qId = parsed.searchParams.get('id');
+  return qId && /^[a-zA-Z0-9_-]{10,}$/.test(qId.trim()) ? qId.trim() : null;
+}
+
   try {
     const baseHeaders = {
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
       Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
     };
-    let upstream = await fetch(parsed.toString(), {
-      headers: baseHeaders,
-      redirect: 'follow',
-      signal: AbortSignal.timeout(10000),
-    });
 
-    if (!upstream.ok && (upstream.status === 403 || upstream.status === 406)) {
-      upstream = await fetch(parsed.toString(), {
-        headers: {
-          ...baseHeaders,
-          Referer: `${parsed.origin}/`,
-        },
+    const driveId = extractDriveIdFromUrl(parsed);
+    const fetchTargets = driveId
+      ? [
+          `https://lh3.googleusercontent.com/d/${encodeURIComponent(driveId)}=w1600`,
+          `https://drive.google.com/uc?export=download&id=${encodeURIComponent(driveId)}`,
+          `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveId)}&sz=w1600`,
+        ]
+      : [parsed.toString()];
+
+    let upstream: Response | null = null;
+    let resolvedContentType = '';
+
+    for (const targetUrl of fetchTargets) {
+      let candidateRes = await fetch(targetUrl, {
+        headers: baseHeaders,
         redirect: 'follow',
         signal: AbortSignal.timeout(10000),
       });
+
+      if (!candidateRes.ok && (candidateRes.status === 403 || candidateRes.status === 406)) {
+        candidateRes = await fetch(targetUrl, {
+          headers: {
+            ...baseHeaders,
+            Referer: `${new URL(targetUrl).origin}/`,
+          },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(10000),
+        });
+      }
+
+      if (!candidateRes.ok) continue;
+      const ct = (candidateRes.headers.get('content-type') || '').toLowerCase();
+      const looksLikeExt = /\.(png|jpe?g|webp|gif|avif|bmp|svg)(\?|#|$)/i.test(
+        new URL(targetUrl).pathname
+      );
+      if (ct.startsWith('image/') || (!driveId && looksLikeExt)) {
+        upstream = candidateRes;
+        resolvedContentType = ct;
+        break;
+      }
     }
 
-    if (!upstream.ok) {
-      res.status(502).json({ error: 'Gagal mengunduh gambar dari sumber.' });
+    if (!upstream) {
+      res.status(415).json({ error: 'Konten bukan file gambar yang valid atau akses Google Drive masih privat.' });
       return;
     }
 
-    const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
-    const looksLikeImageExt = /\.(png|jpe?g|webp|gif|avif|bmp|svg)(\?|#|$)/i.test(
-      parsed.pathname
-    );
-    if (!contentType.startsWith('image/') && !looksLikeImageExt) {
-      res.status(415).json({ error: 'Konten bukan file gambar yang valid.' });
-      return;
-    }
+    const contentType = resolvedContentType;
 
     const arrayBuffer = await upstream.arrayBuffer();
     if (arrayBuffer.byteLength === 0 || arrayBuffer.byteLength > MAX_BYTES) {
