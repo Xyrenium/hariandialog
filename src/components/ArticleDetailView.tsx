@@ -194,11 +194,11 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
 
       {/* Clean Sticky Reader Header */}
       <header className="sticky top-0 z-40 border-b border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-[#111827]/95 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-4 px-4 sm:px-6 py-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-2 sm:gap-4 px-3 sm:px-6 py-2.5 sm:py-3">
+          <div className="flex items-center gap-2 sm:gap-3.5 min-w-0">
             <button
               onClick={() => onBackHome()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 px-3 py-1.5 text-xs font-semibold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Beranda</span>
@@ -206,16 +206,16 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
             <button
               onClick={() => onBackHome()}
               aria-label="Harian Dialog"
-              className="cursor-pointer shrink-0"
+              className="cursor-pointer shrink-0 flex items-center"
             >
-              <BrandLogo size="sm" />
+              <BrandLogo size="reader" />
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <button
               onClick={() => onOpenSwipe(resolvedArticle.id)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#C81E1E] to-[#F97316] px-2.5 sm:px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:brightness-110 transition-all whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1 sm:gap-1.5 rounded-lg bg-gradient-to-r from-[#C81E1E] to-[#F97316] px-2.5 sm:px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:brightness-110 transition-all whitespace-nowrap cursor-pointer"
             >
               <Zap className="h-3.5 w-3.5 fill-current" />
               <span className="hidden sm:inline">Buka dalam Mode Swipe</span>
@@ -376,8 +376,8 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
                     key={i}
                     className={
                       i === 0
-                        ? 'first-letter:float-left first-letter:mr-3 first-letter:mt-1 first-letter:font-editorial first-letter:text-5xl first-letter:font-bold first-letter:text-[#C81E1E]'
-                        : ''
+                        ? 'whitespace-pre-line first-letter:float-left first-letter:mr-3 first-letter:mt-1 first-letter:font-editorial first-letter:text-5xl first-letter:font-bold first-letter:text-[#C81E1E]'
+                        : 'whitespace-pre-line'
                     }
                   >
                     {paragraph}
@@ -388,7 +388,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
               {/* Article Body Second Half */}
               <div className="mx-auto max-w-2xl space-y-5 news-article-body text-neutral-800 dark:text-neutral-200">
                 {secondHalf.map((paragraph, i) => (
-                  <p key={i}>{paragraph}</p>
+                  <p key={i} className="whitespace-pre-line">{paragraph}</p>
                 ))}
               </div>
 

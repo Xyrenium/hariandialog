@@ -142,7 +142,22 @@ begin
 end $$;
 
 create index if not exists idx_articles_status_published on public.articles (status, published_at desc);
+create index if not exists idx_articles_pub_published_at on public.articles (published_at desc) where status = 'published';
+create index if not exists idx_articles_pub_latest on public.articles (status, published_at desc nulls last, updated_at desc);
+create index if not exists idx_articles_all_latest on public.articles (published_at desc nulls last, updated_at desc);
+create index if not exists idx_articles_pub_total_views on public.articles ((coalesce(legacy_views, 0) + coalesce(views, 0)) desc) where status = 'published';
 create index if not exists idx_articles_slug on public.articles (slug);
+
+do $$
+begin
+  create extension if not exists pg_trgm;
+  create index if not exists idx_articles_title_trgm on public.articles using gin (title gin_trgm_ops);
+  create index if not exists idx_articles_category_trgm on public.articles using gin (category gin_trgm_ops);
+  create index if not exists idx_articles_author_trgm on public.articles using gin (author gin_trgm_ops);
+exception when others then
+  -- Abaikan jika role belum memiliki izin membuat extension pg_trgm
+  null;
+end $$;
 
 alter table public.articles enable row level security;
 
@@ -173,7 +188,7 @@ create policy "Tim redaksi terautentikasi dapat menghapus artikel"
 -- 3. Tabel Slot Iklan & AdSense
 create table if not exists public.ads_slots (
   slot_name text primary key,
-  ad_type text not null default 'adsense' check (ad_type in ('adsense', 'sponsor')),
+  ad_type text not null default 'adsense' check (ad_type in ('adsense', 'sponsor', 'banner', 'custom', 'direct', 'image', 'youtube')),
   adsense_code text not null default '',
   banner_image_url text not null default '',
   target_url text not null default '',
@@ -181,6 +196,11 @@ create table if not exists public.ads_slots (
   is_active boolean not null default false,
   updated_at timestamptz not null default now()
 );
+
+alter table public.ads_slots drop constraint if exists ads_slots_ad_type_check;
+alter table public.ads_slots
+  add constraint ads_slots_ad_type_check
+  check (ad_type in ('adsense', 'sponsor', 'banner', 'custom', 'direct', 'image', 'youtube'));
 
 alter table public.ads_slots enable row level security;
 
@@ -265,3 +285,25 @@ $$;
 
 revoke all on function public.increment_article_views(text) from public;
 grant execute on function public.increment_article_views(text) to anon, authenticated;
+
+-- 7. Single-pass RPC get_article_stats untuk ringkasan jumlah artikel tanpa timeout
+create or replace function public.get_article_stats()
+returns jsonb
+language sql
+security definer
+set search_path = public
+as $$
+  select jsonb_build_object(
+    'total', count(*),
+    'published', count(*) filter (where status = 'published'),
+    'pending', count(*) filter (where status = 'pending_review'),
+    'draft', count(*) filter (where status = 'draft'),
+    'rejected', count(*) filter (where status = 'rejected'),
+    'swipeActive', count(*) filter (where status = 'published' and swipe_active = true)
+  )
+  from public.articles;
+$$;
+
+revoke all on function public.get_article_stats() from public;
+grant execute on function public.get_article_stats() to anon, authenticated;
+

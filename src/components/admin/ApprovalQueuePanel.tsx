@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   RotateCcw,
@@ -87,6 +87,7 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
   const [scheduleTime, setScheduleTime] = useState<string>(getDefaultScheduleDateTime);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const previewPanelRef = useRef<HTMLDivElement | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const canReview = userRole === 'redaktur' || userRole === 'super_admin';
@@ -206,8 +207,8 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-[180px]">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
+            <div className="relative w-full sm:flex-1 sm:min-w-[180px]">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-neutral-400" />
               <input
                 type="text"
@@ -217,7 +218,7 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
                   setPage(1);
                 }}
                 placeholder="Cari judul, kategori, atau penulis..."
-                className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 pl-8 pr-3 py-1.5 text-xs text-neutral-900 dark:text-white focus:border-[#C81E1E] focus:outline-none"
+                className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 pl-8 pr-3 py-2 text-xs text-neutral-900 dark:text-white focus:border-[#C81E1E] focus:outline-none"
               />
             </div>
             <select
@@ -227,7 +228,7 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
                 setCategoryFilter(e.target.value as 'ALL' | NewsCategory);
                 setPage(1);
               }}
-              className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 px-2.5 py-1.5 text-xs font-semibold text-neutral-800 dark:text-neutral-200 focus:border-[#C81E1E] focus:outline-none cursor-pointer"
+              className="w-full sm:w-auto rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 px-2.5 py-2 text-xs font-semibold text-neutral-800 dark:text-neutral-200 focus:border-[#C81E1E] focus:outline-none cursor-pointer"
             >
               <option value="ALL">Semua Kategori</option>
               {NEWS_CATEGORIES.map((cat) => (
@@ -236,7 +237,7 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
                 </option>
               ))}
             </select>
-            <div className="flex flex-wrap items-center gap-1 rounded-lg bg-neutral-100 dark:bg-neutral-900 p-1">
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-lg bg-neutral-100 dark:bg-neutral-900 p-1 w-full sm:w-auto">
               {(
                 [
                   ['all', 'Semua'],
@@ -252,7 +253,7 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
                     setStatusFilter(st);
                     setPage(1);
                   }}
-                  className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`flex-1 sm:flex-none rounded-md px-2.5 py-1.5 sm:py-1 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                     statusFilter === st
                       ? 'bg-white dark:bg-[#1E293B] text-neutral-900 dark:text-white shadow-xs'
                       : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
@@ -313,7 +314,17 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
                   return (
                     <tr
                       key={item.id}
-                      onClick={() => setSelectedId(item.id)}
+                      onClick={() => {
+                        setSelectedId(item.id);
+                        if (window.innerWidth < 1280) {
+                          window.setTimeout(() => {
+                            previewPanelRef.current?.scrollIntoView({
+                              behavior: 'smooth',
+                              block: 'start',
+                            });
+                          }, 50);
+                        }
+                      }}
                       className={`cursor-pointer transition-colors ${
                         isSelected
                           ? 'bg-[#C81E1E]/5 dark:bg-[#C81E1E]/15'
@@ -429,7 +440,10 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
       </div>
 
       {/* Right: Preview & Role-Protected Actions */}
-      <div className="xl:col-span-5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] p-5 space-y-5">
+      <div
+        ref={previewPanelRef}
+        className="xl:col-span-5 scroll-mt-32 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] p-4 sm:p-5 space-y-5"
+      >
         {selected ? (
           <>
             <div className="flex items-center justify-between gap-2 border-b border-neutral-200 dark:border-neutral-800 pb-3">

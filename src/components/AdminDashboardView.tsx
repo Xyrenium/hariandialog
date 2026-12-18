@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ClipboardCheck,
   PenSquare,
@@ -14,6 +14,8 @@ import {
   Trash2,
   Sun,
   Moon,
+  ChevronDown,
+  Check,
 } from 'lucide-react';
 import {
   AdSettings,
@@ -109,6 +111,29 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [activeMenu, setActiveMenu] = useState<AdminMenu>(defaultMenu);
   const [editingArticle, setEditingArticle] = useState<Article | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileDropdownRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        mobileDropdownRef.current &&
+        !mobileDropdownRef.current.contains(e.target as Node)
+      ) {
+        setMobileMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    window.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      window.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [mobileMenuOpen]);
 
   const hasDbStats = Boolean(articleStats && articleStats.total > 0);
   const totalArticleCount = hasDbStats ? articleStats!.total : articles.length;
@@ -216,9 +241,132 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
   return (
     <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#0B0F19] text-[#111827] dark:text-neutral-100">
+      {/* Mobile & Tablet Sticky Top Bar + Menu Dropdown */}
+      <header className="sticky top-0 z-40 border-b border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-[#111827]/95 backdrop-blur-md lg:hidden">
+        <div className="px-3.5 py-2.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <BrandLogo size="sm" />
+              <div className="min-w-0">
+                <p className="truncate text-xs font-bold text-neutral-900 dark:text-white leading-tight">
+                  {currentUser.name}
+                </p>
+                <span className="inline-block rounded bg-[#C81E1E]/10 px-1.5 py-0.5 text-[10px] font-bold text-[#C81E1E] dark:text-orange-400">
+                  {ROLE_LABELS[currentUser.role]}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={onPreviewPortal}
+                title="Lihat Portal Publik"
+                aria-label="Lihat Portal Publik"
+                className="inline-flex h-9 items-center gap-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-2.5 text-[11px] font-semibold text-neutral-700 dark:text-neutral-200 hover:border-[#C81E1E] cursor-pointer"
+              >
+                <span>Portal</span>
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onToggleDarkMode}
+                aria-label="Ganti Mode Terang/Gelap"
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 cursor-pointer"
+              >
+                {darkMode ? <Sun className="h-4 w-4 text-orange-400" /> : <Moon className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={onLogout}
+                title="Keluar Ruang Redaksi"
+                aria-label="Keluar Ruang Redaksi"
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-400 cursor-pointer"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Mobile Menu Dropdown */}
+          <div ref={mobileDropdownRef} className="relative">
+            <button
+              type="button"
+              aria-expanded={mobileMenuOpen}
+              aria-haspopup="listbox"
+              onClick={() => setMobileMenuOpen((open) => !open)}
+              className="flex w-full items-center justify-between gap-3 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 px-3.5 py-2.5 text-left transition-colors hover:border-[#C81E1E]/60 cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#C81E1E] text-white">
+                  {activeMenuInfo?.icon}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                    Menu Ruang Redaksi
+                  </p>
+                  <p className="truncate text-xs font-bold text-neutral-900 dark:text-white">
+                    {activeMenuInfo?.label}
+                  </p>
+                </div>
+              </div>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-neutral-500 transition-transform ${
+                  mobileMenuOpen ? 'rotate-180 text-[#C81E1E]' : ''
+                }`}
+              />
+            </button>
+
+            {mobileMenuOpen && (
+              <div
+                role="listbox"
+                aria-label="Pilih Menu Ruang Redaksi"
+                className="absolute left-0 right-0 top-full mt-1.5 z-50 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#111827] p-1.5 shadow-xl space-y-1 max-h-[70vh] overflow-y-auto"
+              >
+                {allowedMenuItems.map((item) => {
+                  const isActive = activeMenu === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isActive}
+                      onClick={() => {
+                        setActiveMenu(item.id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-[#C81E1E] text-white'
+                          : 'text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <span className="mt-0.5 shrink-0">{item.icon}</span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold leading-snug">{item.label}</p>
+                          <p
+                            className={`text-[11px] truncate ${
+                              isActive ? 'text-white/80' : 'text-neutral-500 dark:text-neutral-400'
+                            }`}
+                          >
+                            {item.desc}
+                          </p>
+                        </div>
+                      </div>
+                      {isActive && <Check className="h-4 w-4 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
+
       <div className="mx-auto flex max-w-[1440px] flex-col lg:flex-row">
-        {/* Left Sidebar */}
-        <aside className="w-full lg:w-[280px] shrink-0 border-b lg:border-b-0 lg:border-r border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] p-4 sm:p-5 flex flex-col justify-between">
+        {/* Desktop Left Sidebar */}
+        <aside className="hidden lg:flex w-[280px] shrink-0 border-r border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] p-5 flex-col justify-between">
           <div>
             <div className="mb-5 flex flex-col items-start gap-2 border-b border-neutral-200 dark:border-neutral-800 pb-4">
               <BrandLogo size="md" />
@@ -293,16 +441,16 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         </aside>
 
         {/* Main Workspace */}
-        <div className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-neutral-200 dark:border-neutral-800 pb-4">
-            <div>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+        <div className="flex-1 min-w-0 p-3.5 sm:p-6 lg:p-8 space-y-5 sm:space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-neutral-200 dark:border-neutral-800 pb-4">
+            <div className="min-w-0">
+              <p className="hidden sm:block text-xs text-neutral-500 dark:text-neutral-400">
                 Ruang Redaksi /{' '}
                 <span className="font-semibold text-neutral-900 dark:text-white">
                   {activeMenuInfo?.label}
                 </span>
               </p>
-              <h1 className="mt-1 font-editorial text-2xl font-bold text-neutral-900 dark:text-white">
+              <h1 className="font-editorial text-xl sm:text-2xl font-bold text-neutral-900 dark:text-white truncate">
                 {activeMenuInfo?.label}
               </h1>
             </div>
@@ -310,12 +458,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               <button
                 onClick={onToggleDarkMode}
                 aria-label="Ganti Mode Terang/Gelap"
-                className="flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer"
+                className="hidden lg:flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer"
               >
                 {darkMode ? <Sun className="h-4 w-4 text-orange-400" /> : <Moon className="h-4 w-4" />}
               </button>
               {confirmClear ? (
-                <div className="flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-xs">
+                <div className="flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-2 text-xs">
                   <button
                     type="button"
                     onClick={() => {
@@ -342,7 +490,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-xs font-semibold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Kosongkan Lokal</span>
+                  <span>Kosongkan Lokal</span>
                 </button>
               )}
               <button
@@ -350,7 +498,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   setEditingArticle(null);
                   setActiveMenu('editor');
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#111827] dark:bg-[#C81E1E] px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 transition-opacity whitespace-nowrap cursor-pointer"
+                className="inline-flex flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-lg bg-[#111827] dark:bg-[#C81E1E] px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 transition-opacity whitespace-nowrap cursor-pointer"
               >
                 <PenSquare className="h-3.5 w-3.5" />
                 <span>Tulis Berita Baru</span>
@@ -360,22 +508,22 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
           {/* 4 Real Computed KPI Stat Cards — Hanya di halaman utama dashboard admin */}
           {activeMenu === 'approval' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
               {stats.map((st) => (
                 <div
                   key={st.label}
-                  className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] p-4"
+                  className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] p-3.5 sm:p-4"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-[11px] sm:text-xs font-medium text-neutral-500 dark:text-neutral-400 leading-snug">
                       {st.label}
                     </span>
-                    {st.icon}
+                    <span className="shrink-0 mt-0.5">{st.icon}</span>
                   </div>
-                  <p className="mt-2 font-mono-tabular text-2xl font-bold text-neutral-900 dark:text-white">
+                  <p className="mt-1.5 sm:mt-2 font-mono-tabular text-xl sm:text-2xl font-bold text-neutral-900 dark:text-white">
                     {st.value}
                   </p>
-                  <p className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">
+                  <p className="mt-1 text-[10px] sm:text-[11px] text-neutral-500 dark:text-neutral-400 line-clamp-1">
                     {st.sub}
                   </p>
                 </div>

@@ -1,55 +1,11 @@
 import { Article } from '../types/news';
+import { cleanMigratedPlainText, decodeHtmlEntities } from './htmlClean';
 
-const HTML_ENTITY_MAP: Record<string, string> = {
-  '&amp;': '&',
-  '&lt;': '<',
-  '&gt;': '>',
-  '&quot;': '"',
-  '&#34;': '"',
-  '&#39;': "'",
-  '&apos;': "'",
-  '&nbsp;': ' ',
-  '&ndash;': '-',
-  '&#8211;': '-',
-  '&mdash;': '—',
-  '&#8212;': '—',
-  '&lsquo;': "'",
-  '&#8216;': "'",
-  '&rsquo;': "'",
-  '&#8217;': "'",
-  '&ldquo;': '"',
-  '&#8220;': '"',
-  '&rdquo;': '"',
-  '&#8221;': '"',
-  '&hellip;': '...',
-  '&#8230;': '...',
-};
-
-export function decodeHtmlEntities(input: string): string {
-  return input
-    .replace(/&[a-zA-Z0-9#]+;/g, (entity) => {
-      if (HTML_ENTITY_MAP[entity]) return HTML_ENTITY_MAP[entity];
-      const numMatch = /^&#(\d+);$/.exec(entity);
-      if (numMatch) {
-        const code = Number(numMatch[1]);
-        return Number.isFinite(code) ? String.fromCodePoint(code) : entity;
-      }
-      const hexMatch = /^&#x([0-9a-fA-F]+);$/.exec(entity);
-      if (hexMatch) {
-        const code = parseInt(hexMatch[1], 16);
-        return Number.isFinite(code) ? String.fromCodePoint(code) : entity;
-      }
-      return entity;
-    })
-    .replace(/\u00a0/g, ' ');
-}
+export { decodeHtmlEntities };
 
 export function cleanArticlePlainText(raw: string): string {
   if (!raw) return '';
-  let text = decodeHtmlEntities(raw)
-    .replace(/<br\s*\/?>/gi, ' ')
-    .replace(/<\/p>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
+  let text = cleanMigratedPlainText(raw)
     .replace(/\[\s*(?:\.{2,}|…)\s*\]/g, '')
     .replace(/\s+/g, ' ')
     .trim();

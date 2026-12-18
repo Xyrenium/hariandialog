@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 export const CUSTOM_LOGO_PATH = '/logo/logodialog.png';
 
 interface BrandLogoProps {
-  size?: 'xs' | 'sm' | 'md' | 'lg' | 'mobileLg';
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'mobileLg' | 'reader';
   onDark?: boolean;
   className?: string;
 }
@@ -20,6 +20,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
     sm: 'h-8 w-auto',
     md: 'h-10 w-auto',
     mobileLg: 'h-[48px] w-auto max-w-[165px]',
+    reader: 'h-11 sm:h-14 w-auto max-w-[152px] sm:max-w-none',
     lg: 'h-14 sm:h-16 w-auto',
   }[size];
 
@@ -28,6 +29,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
     sm: 'px-2 py-1 rounded-md',
     md: 'px-2.5 py-1 rounded-lg',
     mobileLg: 'px-2.5 py-1 rounded-lg',
+    reader: 'px-2 py-1 sm:px-3 sm:py-1.5 rounded-lg',
     lg: 'px-3 py-1.5 rounded-lg',
   }[size];
 
@@ -36,6 +38,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
     sm: 'dark:px-2 dark:py-1 dark:rounded-md',
     md: 'dark:px-2.5 dark:py-1 dark:rounded-lg',
     mobileLg: 'dark:px-2.5 dark:py-1 dark:rounded-lg',
+    reader: 'dark:px-2 dark:py-1 sm:dark:px-3 sm:dark:py-1.5 dark:rounded-lg',
     lg: 'dark:px-3 dark:py-1.5 dark:rounded-lg',
   }[size];
 

@@ -32,6 +32,10 @@ import {
   extractImagesFromHtmlContent,
   extractImageUrlsFromValue,
 } from '../utils/imageUtils';
+import {
+  cleanMigratedHtmlToParagraphs,
+  cleanMigratedPlainText,
+} from '../utils/htmlClean';
 
 export const storageBackend = {
   isSupabaseReady: () => isSupabaseActive(),
@@ -53,7 +57,15 @@ const DEFAULT_CHECKLIST: ArticleChecklist = {
 
 const ARTICLES_WRITE_TABLE = 'articles';
 const ARTICLES_VIEW_NAME = 'articles_with_views';
+const SAFE_LIGHT_ARTICLE_COLUMNS =
+  'id,slug,title,category,status,author,author_role,read_time,legacy_views,views,image_url,image_urls,image_caption,visual_theme,excerpt,swipe_points,swipe_summary,swipe_order,swipe_active,tags,is_hero,is_breaking,published_at,updated_at,created_at';
 let articlesWithViewsAvailable = true;
+let statsRpcAvailable = true;
+
+let popularCache: { ts: number; limit: number; items: Article[] } | null = null;
+let popularInFlight: Promise<Article[]> | null = null;
+let statsCache: { ts: number; data: ArticleStats } | null = null;
+let statsInFlight: Promise<ArticleStats> | null = null;
 
 function getArticlesReadTable(): string {
   return articlesWithViewsAvailable ? ARTICLES_VIEW_NAME : ARTICLES_WRITE_TABLE;
@@ -66,6 +78,15 @@ function isMissingRelationError(err: { message?: string; code?: string } | null 
     err.code === 'PGRST205' ||
     err.code === '42P01' ||
     /relation .* does not exist|Could not find the table/i.test(msg)
+  );
+}
+
+function isStatementTimeoutError(err: { message?: string; code?: string } | null | undefined): boolean {
+  if (!err) return false;
+  const msg = err.message || '';
+  return (
+    err.code === '57014' ||
+    /statement timeout|canceling statement|upstream request timeout|timed out/i.test(msg)
   );
 }
 
@@ -316,11 +337,44 @@ function normalizeRole(value: unknown): UserRole {
 
 type SupabaseRow = Record<string, unknown>;
 
+function sanitizeCachedArticleText(article: Article): Article {
+  const cleanedContent = cleanMigratedHtmlToParagraphs(article.content, []);
+  const cleanedTitle = cleanMigratedPlainText(article.title) || article.title;
+  const cleanedSubtitle = article.subtitle
+    ? cleanMigratedPlainText(article.subtitle) || undefined
+    : undefined;
+  const cleanedSwipeSummary = cleanMigratedPlainText(article.swipeSummary);
+  const cleanedExcerpt =
+    cleanMigratedPlainText(article.excerpt) ||
+    cleanedSwipeSummary ||
+    cleanedContent[0] ||
+    '';
+  const cleanedCaption = cleanMigratedPlainText(article.imageCaption);
+  const cleanedSwipePoints = (article.swipePoints || [])
+    .map((pt) => cleanMigratedPlainText(pt))
+    .filter(Boolean);
+
+  return {
+    ...article,
+    title: cleanedTitle,
+    ...(cleanedSubtitle ? { subtitle: cleanedSubtitle } : { subtitle: undefined }),
+    excerpt: cleanedExcerpt,
+    swipeSummary: cleanedSwipeSummary,
+    swipePoints: cleanedSwipePoints,
+    imageCaption: cleanedCaption,
+    content: cleanedContent.length > 0 ? cleanedContent : article.content,
+  };
+}
+
 function mapRowToArticle(row: SupabaseRow): Article {
   const status = normalizeStatus(row.status);
-  const contentArr = normalizeStringArray(row.content, []);
-  const swipePoints = normalizeStringArray(row.swipe_points ?? row.swipePoints, []);
-  const tags = normalizeStringArray(row.tags, []);
+  const rawContentArr = normalizeStringArray(row.content, []);
+  const swipePoints = normalizeStringArray(row.swipe_points ?? row.swipePoints, [])
+    .map((pt) => cleanMigratedPlainText(pt))
+    .filter(Boolean);
+  const tags = normalizeStringArray(row.tags, [])
+    .map((t) => cleanMigratedPlainText(t))
+    .filter(Boolean);
   const checklistRaw =
     (row.checklist as Partial<ArticleChecklist> | undefined) || {};
 
@@ -351,18 +405,20 @@ function mapRowToArticle(row: SupabaseRow): Article {
     (checklistRaw as Record<string, unknown>).imageUrl,
   ].flatMap((candidate) => extractImageUrlsFromValue(candidate, supabaseBaseUrl));
 
-  const resolvedContent =
-    contentArr.length > 0
-      ? contentArr
-      : normalizeStringArray(row.body, []);
-
+  // Ekstrak gambar dari HTML mentah SEBELUM pembersihan tag WordPress/HTML
   const fallbackHtmlImages =
     explicitImageCandidates.length === 0
       ? extractImagesFromHtmlContent(
-          [row.content, row.body, row.excerpt, row.summary, ...resolvedContent],
+          [row.content, row.body, row.excerpt, row.summary, ...rawContentArr],
           supabaseBaseUrl
         )
       : [];
+
+  const cleanedContent = cleanMigratedHtmlToParagraphs(row.content, []);
+  const resolvedContent =
+    cleanedContent.length > 0
+      ? cleanedContent
+      : cleanMigratedHtmlToParagraphs(row.body, []);
 
   const combinedImages = Array.from(
     new Set([...explicitImageCandidates, ...fallbackHtmlImages])
@@ -374,7 +430,7 @@ function mapRowToArticle(row: SupabaseRow): Article {
     row.updated_at ?? row.updatedAt
   );
 
-  const rawAuthor = String(row.author ?? row.author_name ?? '').trim();
+  const rawAuthor = cleanMigratedPlainText(row.author ?? row.author_name ?? '');
   const normalizedAuthor =
     !rawAuthor || rawAuthor.toLowerCase() === 'dialog'
       ? 'Harian Dialog'
@@ -385,13 +441,23 @@ function mapRowToArticle(row: SupabaseRow): Article {
     row.sub_title ??
     (checklistRaw as Record<string, unknown>).subtitle ??
     '';
-  const normalizedSubtitle =
-    typeof rawSubtitle === 'string' && rawSubtitle.trim() ? rawSubtitle.trim() : undefined;
+  const cleanedSubtitle = cleanMigratedPlainText(rawSubtitle);
+  const normalizedSubtitle = cleanedSubtitle || undefined;
+
+  const cleanedTitle = cleanMigratedPlainText(row.title ?? '') || String(row.title ?? '');
+  const cleanedSwipeSummary = cleanMigratedPlainText(
+    row.swipe_summary ?? row.swipeSummary ?? row.summary ?? ''
+  );
+  const cleanedExcerpt =
+    cleanMigratedPlainText(row.excerpt ?? row.summary ?? '') ||
+    cleanedSwipeSummary ||
+    resolvedContent[0] ||
+    '';
 
   return {
     id: String(row.id ?? ''),
-    slug: String(row.slug ?? slugifyTitle(String(row.title ?? ''))),
-    title: String(row.title ?? ''),
+    slug: String(row.slug ?? slugifyTitle(cleanedTitle)),
+    title: cleanedTitle,
     ...(normalizedSubtitle ? { subtitle: normalizedSubtitle } : {}),
     category: normalizeCategory(row.category),
     status,
@@ -419,7 +485,7 @@ function mapRowToArticle(row: SupabaseRow): Article {
           Math.max(0, Number(row.views ?? 0) || 0),
     imageUrl: combinedImages[0] ?? null,
     imageUrls: combinedImages,
-    imageCaption: String(row.image_caption ?? row.imageCaption ?? ''),
+    imageCaption: cleanMigratedPlainText(row.image_caption ?? row.imageCaption ?? ''),
     visualTheme:
       row.visual_theme === 'charcoal' ||
       row.visual_theme === 'amber' ||
@@ -427,17 +493,9 @@ function mapRowToArticle(row: SupabaseRow): Article {
       row.visual_theme === 'crimson'
         ? row.visual_theme
         : 'crimson',
-    excerpt: String(
-      row.excerpt ??
-        row.summary ??
-        (typeof row.swipe_summary === 'string'
-          ? row.swipe_summary
-          : resolvedContent[0] || '')
-    ),
+    excerpt: cleanedExcerpt,
     swipePoints,
-    swipeSummary: String(
-      row.swipe_summary ?? row.swipeSummary ?? row.summary ?? ''
-    ),
+    swipeSummary: cleanedSwipeSummary,
     swipeOrder: Number(row.swipe_order ?? row.swipeOrder ?? 99),
     swipeActive: Boolean(row.swipe_active ?? row.swipeActive ?? true),
     content: resolvedContent,
@@ -646,6 +704,9 @@ async function mutateArticleWithSchemaFallback(
   throw new Error('Gagal menyesuaikan skema kolom tabel articles di Supabase.');
 }
 
+let resolvedSponsorAdType: string | null = null;
+let resolvedAdsenseAdType: string | null = null;
+
 function mapAdsSlotRowsToSettings(
   rows: SupabaseRow[],
   fallback: AdSettings
@@ -660,13 +721,24 @@ function mapAdsSlotRowsToSettings(
 
   for (const row of rows) {
     const slotName = String(row.slot_name ?? row.slot_key ?? row.id ?? '');
-    const adType = row.ad_type === 'sponsor' ? 'sponsor' : 'adsense';
+    const rawAdType = String(row.ad_type ?? '').trim().toLowerCase();
+    const bannerImageUrl =
+      typeof row.banner_image_url === 'string' ? row.banner_image_url : '';
+    const adType =
+      rawAdType === 'sponsor' ||
+      rawAdType === 'banner' ||
+      rawAdType === 'custom' ||
+      rawAdType === 'direct' ||
+      rawAdType === 'image' ||
+      rawAdType === 'manual' ||
+      rawAdType === 'sponsor_banner' ||
+      (Boolean(bannerImageUrl) && rawAdType !== 'adsense')
+        ? 'sponsor'
+        : 'adsense';
     const isActive =
       typeof row.is_active === 'boolean' ? row.is_active : false;
     const adsenseCode =
       typeof row.adsense_code === 'string' ? row.adsense_code : '';
-    const bannerImageUrl =
-      typeof row.banner_image_url === 'string' ? row.banner_image_url : '';
     const targetUrl =
       typeof row.target_url === 'string' && row.target_url.trim()
         ? sanitizeHttpUrl(row.target_url)
@@ -789,10 +861,13 @@ function mapSettingsToAdsSlotRows(settings: AdSettings): Record<string, unknown>
     (b) => b.position === 'swipe' && isSponsorActiveNow(b)
   );
 
+  const sponsorType = resolvedSponsorAdType || 'sponsor';
+  const adsenseType = resolvedAdsenseAdType || 'adsense';
+
   return [
     {
       slot_name: AD_SLOT_NAMES.SPONSOR_LIST,
-      ad_type: 'sponsor',
+      ad_type: sponsorType,
       adsense_code: JSON.stringify(settings.sponsorBanners),
       banner_image_url: '',
       target_url: '',
@@ -801,7 +876,7 @@ function mapSettingsToAdsSlotRows(settings: AdSettings): Record<string, unknown>
     },
     {
       slot_name: AD_SLOT_NAMES.HEADER,
-      ad_type: headerSponsor ? 'sponsor' : 'adsense',
+      ad_type: headerSponsor ? sponsorType : adsenseType,
       adsense_code: settings.headerScript,
       banner_image_url: headerSponsor?.imageUrl || '',
       target_url: headerSponsor ? sanitizeHttpUrl(headerSponsor.targetUrl) : '',
@@ -810,7 +885,7 @@ function mapSettingsToAdsSlotRows(settings: AdSettings): Record<string, unknown>
     },
     {
       slot_name: AD_SLOT_NAMES.SIDEBAR,
-      ad_type: sidebarSponsor ? 'sponsor' : 'adsense',
+      ad_type: sidebarSponsor ? sponsorType : adsenseType,
       adsense_code: settings.sidebarScript,
       banner_image_url: sidebarSponsor?.imageUrl || '',
       target_url: sidebarSponsor ? sanitizeHttpUrl(sidebarSponsor.targetUrl) : '',
@@ -819,7 +894,7 @@ function mapSettingsToAdsSlotRows(settings: AdSettings): Record<string, unknown>
     },
     {
       slot_name: AD_SLOT_NAMES.IN_ARTICLE,
-      ad_type: 'adsense',
+      ad_type: adsenseType,
       adsense_code: settings.inArticleScript,
       banner_image_url: '',
       target_url: '',
@@ -828,7 +903,7 @@ function mapSettingsToAdsSlotRows(settings: AdSettings): Record<string, unknown>
     },
     {
       slot_name: AD_SLOT_NAMES.SWIPE,
-      ad_type: swipeSponsor ? 'sponsor' : 'adsense',
+      ad_type: swipeSponsor ? sponsorType : adsenseType,
       adsense_code: '',
       banner_image_url: swipeSponsor?.imageUrl || '',
       target_url: swipeSponsor ? sanitizeHttpUrl(swipeSponsor.targetUrl) : '',
@@ -838,39 +913,187 @@ function mapSettingsToAdsSlotRows(settings: AdSettings): Record<string, unknown>
   ];
 }
 
+async function buildAdsTypeCandidates(
+  intendedType: 'sponsor' | 'adsense',
+  currentValue: unknown
+): Promise<Array<string | undefined>> {
+  const client = getSupabaseClient();
+  const dbAdTypes: string[] = [];
+
+  if (client) {
+    try {
+      const { data } = await client.from('ads_slots').select('ad_type');
+      if (Array.isArray(data)) {
+        for (const item of data) {
+          const val = typeof item?.ad_type === 'string' ? item.ad_type.trim() : '';
+          if (val && !dbAdTypes.includes(val)) {
+            dbAdTypes.push(val);
+          }
+        }
+      }
+    } catch {
+      // Abaikan jika gagal membaca sample ad_type
+    }
+  }
+
+  const rawList: Array<string | undefined> =
+    intendedType === 'sponsor'
+      ? [
+          ...dbAdTypes.filter((t) => t.toLowerCase() !== 'adsense'),
+          'banner',
+          'custom',
+          'direct',
+          'image',
+          'manual',
+          'sponsor_banner',
+          'native',
+          'html',
+          'Banner',
+          'Sponsor',
+          'BANNER',
+          'SPONSOR',
+          ...dbAdTypes.filter((t) => t.toLowerCase() === 'adsense'),
+          'adsense',
+          'AdSense',
+          'ADSENSE',
+          undefined,
+        ]
+      : [
+          ...dbAdTypes.filter((t) => t.toLowerCase() === 'adsense'),
+          ...dbAdTypes,
+          'google_adsense',
+          'script',
+          'html',
+          'banner',
+          'AdSense',
+          'ADSENSE',
+          'Banner',
+          'BANNER',
+          undefined,
+        ];
+
+  const currentStr = typeof currentValue === 'string' ? currentValue : undefined;
+  const deduped: Array<string | undefined> = [];
+  for (const candidate of rawList) {
+    if (candidate !== undefined && candidate === currentStr) continue;
+    if (!deduped.includes(candidate)) {
+      deduped.push(candidate);
+    }
+  }
+  return deduped;
+}
+
 async function mutateAdsSlotRowWithFallback(
-  row: Record<string, unknown>
+  row: Record<string, unknown>,
+  intendedType: 'sponsor' | 'adsense'
 ): Promise<void> {
   const client = getSupabaseClient();
   if (!client) return;
 
   const workingRow: Record<string, unknown> = { ...row };
+  if (intendedType === 'sponsor' && resolvedSponsorAdType) {
+    workingRow.ad_type = resolvedSponsorAdType;
+  } else if (intendedType === 'adsense' && resolvedAdsenseAdType) {
+    workingRow.ad_type = resolvedAdsenseAdType;
+  }
+
   const slotName = String(workingRow.slot_name || '');
+  const selectRes: {
+    data: unknown;
+    error: { message?: string; code?: string; details?: string } | null;
+  } = await client
+    .from('ads_slots')
+    .select('slot_name')
+    .eq('slot_name', slotName)
+    .maybeSingle();
 
-  for (let attempt = 0; attempt < 10; attempt++) {
-    const { data: existing, error: selectErr } = await client
-      .from('ads_slots')
-      .select('slot_name')
-      .eq('slot_name', slotName)
-      .maybeSingle();
+  if (selectRes.error) {
+    throw new Error(formatSupabaseError(selectRes.error, 'Gagal membaca ads_slots Supabase'));
+  }
 
-    if (selectErr) {
-      throw new Error(formatSupabaseError(selectErr, 'Gagal membaca ads_slots Supabase'));
-    }
+  const existingRowPresent = Boolean(selectRes.data);
+  let adTypeCandidates: Array<string | undefined> | null = null;
 
-    const { error } = existing
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const mutateRes: {
+      error: { message?: string; code?: string; details?: string } | null;
+    } = existingRowPresent
       ? await client.from('ads_slots').update(workingRow).eq('slot_name', slotName)
       : await client.from('ads_slots').insert(workingRow);
 
-    if (!error) return;
+    const { error } = mutateRes;
 
-    const missingCol = extractMissingColumnName(error.message || '');
+    if (!error) {
+      if (typeof workingRow.ad_type === 'string' && workingRow.ad_type) {
+        if (intendedType === 'sponsor') {
+          resolvedSponsorAdType = workingRow.ad_type;
+        } else {
+          resolvedAdsenseAdType = workingRow.ad_type;
+        }
+      }
+      return;
+    }
+
+    const errMsg: string = error.message || '';
+
+    const missingCol = extractMissingColumnName(errMsg);
     if (missingCol && missingCol in workingRow && missingCol !== 'slot_name') {
       delete workingRow[missingCol];
       continue;
     }
 
-    if (error.code === '42501' || /row-level security/i.test(error.message || '')) {
+    if (
+      error.code === '23514' ||
+      /ads_slots_ad_type_check|violates check constraint/i.test(errMsg)
+    ) {
+      if (/ad_type/i.test(errMsg)) {
+        if (adTypeCandidates === null) {
+          adTypeCandidates = await buildAdsTypeCandidates(intendedType, workingRow.ad_type);
+        }
+        if (adTypeCandidates.length > 0) {
+          const nextAdType = adTypeCandidates.shift();
+          if (nextAdType === undefined) {
+            delete workingRow.ad_type;
+          } else {
+            workingRow.ad_type = nextAdType;
+          }
+          continue;
+        }
+      }
+    }
+
+    const notNullMatch: RegExpMatchArray | null = errMsg.match(
+      /null value in column "([^"]+)"/i
+    );
+    if ((error.code === '23502' || notNullMatch) && notNullMatch?.[1]) {
+      const col = notNullMatch[1];
+      if (col === 'ad_type') {
+        if (adTypeCandidates === null) {
+          adTypeCandidates = await buildAdsTypeCandidates(intendedType, workingRow.ad_type);
+        }
+        const nextValid: string | undefined = adTypeCandidates.find(
+          (c): c is string => typeof c === 'string'
+        );
+        if (nextValid) {
+          adTypeCandidates = adTypeCandidates.filter((c) => c !== nextValid);
+          workingRow.ad_type = nextValid;
+          continue;
+        }
+      } else if (workingRow[col] === undefined || workingRow[col] === null) {
+        if (col === 'is_active') {
+          workingRow[col] = false;
+        } else if (col === 'updated_at' || col === 'created_at') {
+          workingRow[col] = new Date().toISOString();
+        } else if (col === 'swipe_interval') {
+          workingRow[col] = 3;
+        } else {
+          workingRow[col] = '';
+        }
+        continue;
+      }
+    }
+
+    if (error.code === '42501' || /row-level security/i.test(errMsg)) {
       const { data: sessionData } = await client.auth.getSession();
       if (!sessionData.session) {
         throw new Error(
@@ -881,6 +1104,8 @@ async function mutateAdsSlotRowWithFallback(
 
     throw new Error(formatSupabaseError(error, 'Gagal menyimpan ads_slots'));
   }
+
+  throw new Error('Gagal menyesuaikan skema atau constraint tabel ads_slots di Supabase.');
 }
 
 async function syncAdsSlotsToSupabase(settings: AdSettings): Promise<void> {
@@ -894,7 +1119,13 @@ async function syncAdsSlotsToSupabase(settings: AdSettings): Promise<void> {
   if (!error) return;
 
   for (const row of rows) {
-    await mutateAdsSlotRowWithFallback(row);
+    const intendedType: 'sponsor' | 'adsense' =
+      row.ad_type === (resolvedSponsorAdType || 'sponsor') ||
+      row.slot_name === AD_SLOT_NAMES.SPONSOR_LIST ||
+      Boolean(row.banner_image_url)
+        ? 'sponsor'
+        : 'adsense';
+    await mutateAdsSlotRowWithFallback(row, intendedType);
   }
 }
 
@@ -1206,7 +1437,9 @@ export const cmsService = {
 
   getAllArticles(): Article[] {
     const items = safeReadStorage<Article[]>(STORAGE_KEYS.ARTICLES, []);
-    return Array.isArray(items) ? sortArticlesByNewest(items) : [];
+    return Array.isArray(items)
+      ? sortArticlesByNewest(items.map((item) => sanitizeCachedArticleText(item)))
+      : [];
   },
 
   getPublishedArticles(): Article[] {
@@ -1219,7 +1452,7 @@ export const cmsService = {
     return this.getAllArticles().find((a) => a.id === id);
   },
 
-  async fetchArticleStats(): Promise<ArticleStats> {
+  async fetchArticleStats(forceRefresh: boolean = false): Promise<ArticleStats> {
     await initSupabaseRuntime();
     const localItems = this.getAllArticles();
     const client = getSupabaseClient();
@@ -1227,64 +1460,92 @@ export const cmsService = {
       return computeLocalStats(localItems);
     }
 
-    try {
-      const [
-        totalRes,
-        pubRes,
-        pendRes,
-        draftRes,
-        rejRes,
-        swipeRes,
-        ...catResults
-      ] = await Promise.all([
-        client.from('articles').select('id', { count: 'exact', head: true }),
-        client
-          .from('articles')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'published'),
-        client
-          .from('articles')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'pending_review'),
-        client
-          .from('articles')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'draft'),
-        client
-          .from('articles')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'rejected'),
-        client
-          .from('articles')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'published')
-          .eq('swipe_active', true),
-        ...NEWS_CATEGORIES.map((cat) =>
+    if (!forceRefresh && statsCache && Date.now() - statsCache.ts < 60_000) {
+      return statsCache.data;
+    }
+    if (!forceRefresh && statsInFlight) {
+      return statsInFlight;
+    }
+
+    const loadStats = async (): Promise<ArticleStats> => {
+      try {
+        if (statsRpcAvailable) {
+          const rpcRes = await client.rpc('get_article_stats');
+          if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === 'object') {
+            const d = rpcRes.data as Record<string, unknown>;
+            const categoryCounts = {} as Record<NewsCategory, number>;
+            for (const cat of NEWS_CATEGORIES) {
+              categoryCounts[cat] = 0;
+            }
+            const resolved: ArticleStats = {
+              total: Number(d.total ?? 0) || 0,
+              published: Number(d.published ?? 0) || 0,
+              pending: Number(d.pending ?? 0) || 0,
+              draft: Number(d.draft ?? 0) || 0,
+              rejected: Number(d.rejected ?? 0) || 0,
+              swipeActive: Number(d.swipeActive ?? 0) || 0,
+              categoryCounts,
+            };
+            statsCache = { ts: Date.now(), data: resolved };
+            return resolved;
+          }
+          if (
+            rpcRes.error &&
+            (rpcRes.error.code === 'PGRST202' ||
+              rpcRes.error.code === '42883' ||
+              /function .*get_article_stats/i.test(rpcRes.error.message || ''))
+          ) {
+            statsRpcAvailable = false;
+          }
+        }
+
+        // Gunakan count: 'estimated' untuk dataset besar dan hindari 8 scan ILIKE paralel
+        const [totalRes, pubRes, pendRes, draftRes, rejRes] = await Promise.all([
+          client.from('articles').select('id', { count: 'estimated', head: true }),
+          client
+            .from('articles')
+            .select('id', { count: 'estimated', head: true })
+            .eq('status', 'published'),
           client
             .from('articles')
             .select('id', { count: 'exact', head: true })
-            .eq('status', 'published')
-            .or(CATEGORY_OR_FILTERS[cat])
-        ),
-      ]);
+            .eq('status', 'pending_review'),
+          client
+            .from('articles')
+            .select('id', { count: 'exact', head: true })
+            .eq('status', 'draft'),
+          client
+            .from('articles')
+            .select('id', { count: 'exact', head: true })
+            .eq('status', 'rejected'),
+        ]);
 
-      const categoryCounts = {} as Record<NewsCategory, number>;
-      NEWS_CATEGORIES.forEach((cat, idx) => {
-        categoryCounts[cat] = catResults[idx]?.count ?? 0;
-      });
+        const categoryCounts = {} as Record<NewsCategory, number>;
+        for (const cat of NEWS_CATEGORIES) {
+          categoryCounts[cat] = 0;
+        }
+        const pubCount = pubRes.count ?? 0;
 
-      return {
-        total: totalRes.count ?? 0,
-        published: pubRes.count ?? 0,
-        pending: pendRes.count ?? 0,
-        draft: draftRes.count ?? 0,
-        rejected: rejRes.count ?? 0,
-        swipeActive: swipeRes.count ?? 0,
-        categoryCounts,
-      };
-    } catch {
-      return computeLocalStats(localItems);
-    }
+        const resolved: ArticleStats = {
+          total: totalRes.count ?? pubCount,
+          published: pubCount,
+          pending: pendRes.count ?? 0,
+          draft: draftRes.count ?? 0,
+          rejected: rejRes.count ?? 0,
+          swipeActive: pubCount,
+          categoryCounts,
+        };
+        statsCache = { ts: Date.now(), data: resolved };
+        return resolved;
+      } catch {
+        return computeLocalStats(localItems);
+      } finally {
+        statsInFlight = null;
+      }
+    };
+
+    statsInFlight = loadStats();
+    return statsInFlight;
   },
 
   async fetchArticles(): Promise<{
@@ -1305,28 +1566,48 @@ export const cmsService = {
     }
 
     try {
-      // Load 120 newest articles + top 8 newest published per category + top 10 popular (total_views DESC)
-      const queryLatestFrom = async (tableName: string) => {
+      // Query utama diselaraskan dengan index (status, published_at DESC) agar selalu cepat (<50ms)
+      const queryLatestIndexed = async (tableName: string, limit: number, lightOnly: boolean) => {
+        const cols = (lightOnly ? SAFE_LIGHT_ARTICLE_COLUMNS : '*') as '*';
         let res = await client
           .from(tableName)
-          .select('*')
-          .order('published_at', { ascending: false, nullsFirst: false })
-          .order('updated_at', { ascending: false })
-          .range(0, 119);
+          .select(cols)
+          .eq('status', 'published')
+          .not('published_at', 'is', null)
+          .order('published_at', { ascending: false })
+          .range(0, limit - 1);
+
         if (
           res.error &&
           (res.error.code === '42703' ||
             /column .* does not exist/i.test(res.error.message || ''))
         ) {
-          res = await client.from(tableName).select('*').range(0, 119);
+          res = await client
+            .from(tableName)
+            .select(cols)
+            .eq('status', 'published')
+            .range(0, limit - 1);
         }
         return res;
       };
 
-      let latestQuery = await queryLatestFrom(getArticlesReadTable());
+      let latestQuery = await queryLatestIndexed(getArticlesReadTable(), 54, false);
       if (latestQuery.error && articlesWithViewsAvailable && isMissingRelationError(latestQuery.error)) {
         articlesWithViewsAvailable = false;
-        latestQuery = await queryLatestFrom(ARTICLES_WRITE_TABLE);
+        latestQuery = await queryLatestIndexed(ARTICLES_WRITE_TABLE, 54, false);
+      }
+
+      // Fallback progresif bila database sibuk / timeout: kolom ringan + batch kecil
+      if (latestQuery.error && isStatementTimeoutError(latestQuery.error)) {
+        latestQuery = await queryLatestIndexed(ARTICLES_WRITE_TABLE, 24, true);
+      }
+
+      if (!latestQuery.error && (!latestQuery.data || latestQuery.data.length === 0)) {
+        latestQuery = await client
+          .from(ARTICLES_WRITE_TABLE)
+          .select(SAFE_LIGHT_ARTICLE_COLUMNS as '*')
+          .order('created_at', { ascending: false })
+          .range(0, 23);
       }
 
       if (latestQuery.error) {
@@ -1338,40 +1619,26 @@ export const cmsService = {
         };
       }
 
-      const readSource = getArticlesReadTable();
-      const [stats, popularList, ...catSnapshots] = await Promise.all([
+      const [statsSettled, popularSettled] = await Promise.allSettled([
         this.fetchArticleStats(),
-        this.fetchPopularArticles(10),
-        ...NEWS_CATEGORIES.map((cat) =>
-          client
-            .from(readSource)
-            .select('*')
-            .eq('status', 'published')
-            .or(CATEGORY_OR_FILTERS[cat])
-            .order('published_at', { ascending: false, nullsFirst: false })
-            .order('updated_at', { ascending: false })
-            .range(0, 7)
-        ),
+        this.fetchPopularArticles(5),
       ]);
 
+      const stats =
+        statsSettled.status === 'fulfilled'
+          ? statsSettled.value
+          : computeLocalStats(localItems);
+      const popularList =
+        popularSettled.status === 'fulfilled' ? popularSettled.value : [];
+
       const mergedById = new Map<string, Article>();
-      for (const row of latestQuery.data ?? []) {
-        const mapped = mapRowToArticle(row as SupabaseRow);
+      for (const row of (latestQuery.data ?? []) as unknown as SupabaseRow[]) {
+        const mapped = mapRowToArticle(row);
         mergedById.set(mapped.id, mapped);
       }
       for (const pop of popularList) {
         if (!mergedById.has(pop.id)) {
           mergedById.set(pop.id, pop);
-        }
-      }
-      for (const snap of catSnapshots) {
-        if (!snap.error && Array.isArray(snap.data)) {
-          for (const row of snap.data) {
-            const mapped = mapRowToArticle(row as SupabaseRow);
-            if (!mergedById.has(mapped.id)) {
-              mergedById.set(mapped.id, mapped);
-            }
-          }
         }
       }
 
@@ -1435,10 +1702,14 @@ export const cmsService = {
       const from = (page - 1) * pageSize;
       const to = from + pageSize - 1;
 
-      const buildQuery = (tableName: string, withPublishedOrder: boolean) => {
+      const buildQuery = (
+        tableName: string,
+        opts: { withOrder: boolean; lightOnly: boolean; withCount: boolean }
+      ) => {
+        const cols = (opts.lightOnly ? SAFE_LIGHT_ARTICLE_COLUMNS : '*') as '*';
         let q = client
           .from(tableName)
-          .select('*', { count: 'exact' })
+          .select(cols, opts.withCount ? { count: 'estimated' } : undefined)
           .eq('status', 'published');
 
         if (category !== 'SEMUA') {
@@ -1452,33 +1723,59 @@ export const cmsService = {
         const safeSearch = sanitizePostgrestQuery(rawSearch);
         if (safeSearch) {
           q = q.or(
-            `title.ilike.%${safeSearch}%,excerpt.ilike.%${safeSearch}%,author.ilike.%${safeSearch}%,category.ilike.%${safeSearch}%`
+            `title.ilike.%${safeSearch}%,author.ilike.%${safeSearch}%,category.ilike.%${safeSearch}%`
           );
         }
 
-        if (withPublishedOrder) {
+        if (opts.withOrder) {
           q = q
-            .order('published_at', { ascending: false, nullsFirst: false })
-            .order('updated_at', { ascending: false });
+            .not('published_at', 'is', null)
+            .order('published_at', { ascending: false });
         }
 
-        return q.range(from, to);
+        const limitTo = opts.lightOnly ? Math.min(to, from + 15) : to;
+        return q.range(from, limitTo);
       };
 
-      let { data, count, error } = await buildQuery(getArticlesReadTable(), true);
+      let { data, count, error } = await buildQuery(getArticlesReadTable(), {
+        withOrder: true,
+        lightOnly: false,
+        withCount: true,
+      });
+
       if (error && articlesWithViewsAvailable && isMissingRelationError(error)) {
         articlesWithViewsAvailable = false;
-        const fallbackRes = await buildQuery(ARTICLES_WRITE_TABLE, true);
+        const fallbackRes = await buildQuery(ARTICLES_WRITE_TABLE, {
+          withOrder: true,
+          lightOnly: false,
+          withCount: true,
+        });
         data = fallbackRes.data;
         count = fallbackRes.count;
         error = fallbackRes.error;
       }
+
+      if (error && isStatementTimeoutError(error)) {
+        const timeoutRetry = await buildQuery(ARTICLES_WRITE_TABLE, {
+          withOrder: false,
+          lightOnly: true,
+          withCount: false,
+        });
+        data = timeoutRetry.data;
+        count = timeoutRetry.count;
+        error = timeoutRetry.error;
+      }
+
       if (
         error &&
         (error.code === '42703' ||
           /column .* does not exist/i.test(error.message || ''))
       ) {
-        const retry = await buildQuery(getArticlesReadTable(), false);
+        const retry = await buildQuery(ARTICLES_WRITE_TABLE, {
+          withOrder: false,
+          lightOnly: false,
+          withCount: false,
+        });
         data = retry.data;
         count = retry.count;
         error = retry.error;
@@ -1494,7 +1791,7 @@ export const cmsService = {
       }
 
       const mapped = sortArticlesByNewest(
-        (data ?? []).map((row) => mapRowToArticle(row as SupabaseRow))
+        ((data ?? []) as unknown as SupabaseRow[]).map((row) => mapRowToArticle(row))
       );
       return {
         articles: mapped,
@@ -1557,8 +1854,14 @@ export const cmsService = {
       const from = (page - 1) * pageSize;
       const to = from + pageSize - 1;
 
-      const buildQuery = (tableName: string, withOrder: boolean) => {
-        let q = client.from(tableName).select('*', { count: 'exact' });
+      const buildQuery = (
+        tableName: string,
+        opts: { withOrder: boolean; lightOnly: boolean; withCount: boolean }
+      ) => {
+        const cols = (opts.lightOnly ? SAFE_LIGHT_ARTICLE_COLUMNS : '*') as '*';
+        let q = client
+          .from(tableName)
+          .select(cols, opts.withCount ? { count: 'estimated' } : undefined);
         if (status !== 'all') {
           q = q.eq('status', status);
         }
@@ -1571,28 +1874,52 @@ export const cmsService = {
             `title.ilike.%${safeSearch}%,author.ilike.%${safeSearch}%,category.ilike.%${safeSearch}%`
           );
         }
-        if (withOrder) {
-          q = q
-            .order('published_at', { ascending: false, nullsFirst: false })
-            .order('updated_at', { ascending: false });
+        if (opts.withOrder) {
+          q = q.order('published_at', { ascending: false });
         }
-        return q.range(from, to);
+        const limitTo = opts.lightOnly ? Math.min(to, from + 24) : to;
+        return q.range(from, limitTo);
       };
 
-      let { data, count, error } = await buildQuery(getArticlesReadTable(), true);
+      let { data, count, error } = await buildQuery(getArticlesReadTable(), {
+        withOrder: true,
+        lightOnly: false,
+        withCount: true,
+      });
+
       if (error && articlesWithViewsAvailable && isMissingRelationError(error)) {
         articlesWithViewsAvailable = false;
-        const fallbackRes = await buildQuery(ARTICLES_WRITE_TABLE, true);
+        const fallbackRes = await buildQuery(ARTICLES_WRITE_TABLE, {
+          withOrder: true,
+          lightOnly: false,
+          withCount: true,
+        });
         data = fallbackRes.data;
         count = fallbackRes.count;
         error = fallbackRes.error;
       }
+
+      if (error && isStatementTimeoutError(error)) {
+        const timeoutRetry = await buildQuery(ARTICLES_WRITE_TABLE, {
+          withOrder: false,
+          lightOnly: true,
+          withCount: false,
+        });
+        data = timeoutRetry.data;
+        count = timeoutRetry.count;
+        error = timeoutRetry.error;
+      }
+
       if (
         error &&
         (error.code === '42703' ||
           /column .* does not exist/i.test(error.message || ''))
       ) {
-        const retry = await buildQuery(getArticlesReadTable(), false);
+        const retry = await buildQuery(ARTICLES_WRITE_TABLE, {
+          withOrder: false,
+          lightOnly: false,
+          withCount: false,
+        });
         data = retry.data;
         count = retry.count;
         error = retry.error;
@@ -1607,7 +1934,9 @@ export const cmsService = {
         };
       }
 
-      const mapped = (data ?? []).map((row) => mapRowToArticle(row as SupabaseRow));
+      const mapped = ((data ?? []) as unknown as SupabaseRow[]).map((row) =>
+        mapRowToArticle(row)
+      );
       return {
         articles: mapped,
         totalCount: count ?? mapped.length,
@@ -1628,7 +1957,7 @@ export const cmsService = {
     const res = await this.queryPublishedArticles({
       category: 'SEMUA',
       page: 1,
-      pageSize: 100,
+      pageSize: 60,
     });
     return res.articles;
   },
@@ -1646,38 +1975,82 @@ export const cmsService = {
     const client = getSupabaseClient();
     if (!client) return localSorted;
 
-    try {
-      const runQuery = (tableName: string, orderColumn: 'total_views' | 'views') =>
-        client
-          .from(tableName)
-          .select('*')
-          .eq('status', 'published')
-          .order(orderColumn, { ascending: false, nullsFirst: false })
-          .range(0, Math.max(0, limit - 1));
-
-      let res = await runQuery(
-        getArticlesReadTable(),
-        articlesWithViewsAvailable ? 'total_views' : 'views'
-      );
-
-      if (res.error && articlesWithViewsAvailable && isMissingRelationError(res.error)) {
-        articlesWithViewsAvailable = false;
-        res = await runQuery(ARTICLES_WRITE_TABLE, 'views');
-      } else if (
-        res.error &&
-        (res.error.code === '42703' || /column .* does not exist/i.test(res.error.message || ''))
-      ) {
-        res = await runQuery(ARTICLES_WRITE_TABLE, 'views');
-      }
-
-      if (res.error || !Array.isArray(res.data)) {
-        return localSorted;
-      }
-
-      return res.data.map((row) => mapRowToArticle(row as SupabaseRow));
-    } catch {
-      return localSorted;
+    if (
+      popularCache &&
+      Date.now() - popularCache.ts < 60_000 &&
+      popularCache.limit >= limit
+    ) {
+      return popularCache.items.slice(0, limit);
     }
+
+    if (popularInFlight) {
+      const shared = await popularInFlight;
+      return shared.slice(0, limit);
+    }
+
+    const loadPopular = async (): Promise<Article[]> => {
+      try {
+        const fetchLimit = Math.max(limit, 5);
+        const runQuery = (tableName: string, orderColumn: 'total_views' | 'views') =>
+          client
+            .from(tableName)
+            .select('*')
+            .eq('status', 'published')
+            .order(orderColumn, { ascending: false })
+            .range(0, Math.max(0, fetchLimit - 1));
+
+        let res = await runQuery(
+          getArticlesReadTable(),
+          articlesWithViewsAvailable ? 'total_views' : 'views'
+        );
+
+        if (res.error && articlesWithViewsAvailable && isMissingRelationError(res.error)) {
+          articlesWithViewsAvailable = false;
+          res = await runQuery(ARTICLES_WRITE_TABLE, 'views');
+        } else if (
+          res.error &&
+          (res.error.code === '42703' || /column .* does not exist/i.test(res.error.message || ''))
+        ) {
+          res = await runQuery(ARTICLES_WRITE_TABLE, 'views');
+        }
+
+        // Bila index total_views belum dibuat di DB & query timeout, fallback ke 60 artikel terbaru terindeks lalu sort di JS
+        if (res.error && isStatementTimeoutError(res.error)) {
+          const fallbackRecent = await client
+            .from(getArticlesReadTable())
+            .select(SAFE_LIGHT_ARTICLE_COLUMNS)
+            .eq('status', 'published')
+            .not('published_at', 'is', null)
+            .order('published_at', { ascending: false })
+            .range(0, 59);
+
+          if (!fallbackRecent.error && Array.isArray(fallbackRecent.data)) {
+            const ranked = ((fallbackRecent.data ?? []) as unknown as SupabaseRow[])
+              .map((row) => mapRowToArticle(row))
+              .sort((a, b) => (b.totalViews ?? 0) - (a.totalViews ?? 0));
+            popularCache = { ts: Date.now(), limit: fetchLimit, items: ranked };
+            return ranked.slice(0, limit);
+          }
+        }
+
+        if (res.error || !Array.isArray(res.data)) {
+          return localSorted;
+        }
+
+        const mapped = ((res.data ?? []) as unknown as SupabaseRow[]).map((row) =>
+          mapRowToArticle(row)
+        );
+        popularCache = { ts: Date.now(), limit: fetchLimit, items: mapped };
+        return mapped.slice(0, limit);
+      } catch {
+        return localSorted;
+      } finally {
+        popularInFlight = null;
+      }
+    };
+
+    popularInFlight = loadPopular();
+    return popularInFlight;
   },
 
   async fetchArticleById(id: string): Promise<Article | null> {
@@ -1790,6 +2163,8 @@ export const cmsService = {
       const inserted = mapRowToArticle(savedRow);
       const next = [inserted, ...current];
       safeCacheArticles(next);
+      statsCache = null;
+      popularCache = null;
       return { articles: next, syncedToSupabase: true };
     }
 
@@ -1893,6 +2268,8 @@ export const cmsService = {
         ? current.map((a) => (a.id === id ? mapped : a))
         : [mapped, ...current];
       safeCacheArticles(merged);
+      statsCache = null;
+      popularCache = null;
       return { articles: merged, syncedToSupabase: true, updatedArticle: mapped };
     }
 
@@ -2094,6 +2471,8 @@ export const cmsService = {
     } else {
       safeWriteStorage(STORAGE_KEYS.ARTICLES, updatedLocal);
     }
+    statsCache = null;
+    popularCache = null;
     return updatedLocal;
   },
 

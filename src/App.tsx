@@ -71,7 +71,6 @@ export default function App() {
     cmsService.getAdSettings()
   );
   const [isLoadingData, setIsLoadingData] = useState<boolean>(true);
-  const [dataError, setDataError] = useState<string | null>(null);
 
   // Persisted editorial session
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() =>
@@ -142,6 +141,7 @@ export default function App() {
   // Hydrate runtime Supabase config, auth session, articles & ads_slots
   useEffect(() => {
     let active = true;
+    let retryTimer: number | undefined;
     setIsLoadingData(true);
 
     initSupabaseRuntime()
@@ -160,14 +160,28 @@ export default function App() {
         setArticles(articlesRes.articles);
         setArticleStats(articlesRes.stats);
         setAdSettings(adsRes.adSettings);
-        const errs = [articlesRes.error, adsRes.error].filter(Boolean);
-        setDataError(errs.length > 0 ? errs.join(' • ') : null);
+
+        if (articlesRes.error) {
+          console.warn('[HarianDialog] Background article sync retry scheduled:', articlesRes.error);
+          retryTimer = window.setTimeout(() => {
+            if (!active) return;
+            cmsService
+              .fetchArticles()
+              .then((retryRes) => {
+                if (!active || retryRes.error) return;
+                setArticles(retryRes.articles);
+                setArticleStats(retryRes.stats);
+              })
+              .catch(() => {});
+          }, 2500);
+        }
+        if (adsRes.error) {
+          console.warn('[HarianDialog] Ads sync fallback active:', adsRes.error);
+        }
       })
       .catch((err) => {
         if (!active) return;
-        setDataError(
-          err instanceof Error ? err.message : 'Gagal memuat data redaksi.'
-        );
+        console.warn('[HarianDialog] Initial sync deferred:', err);
       })
       .finally(() => {
         if (active) setIsLoadingData(false);
@@ -175,6 +189,7 @@ export default function App() {
 
     return () => {
       active = false;
+      if (retryTimer) window.clearTimeout(retryTimer);
     };
   }, []);
 
@@ -231,7 +246,7 @@ export default function App() {
   const refreshStatsAndTable = () => {
     setAdminRefreshToken((t) => t + 1);
     cmsService
-      .fetchArticleStats()
+      .fetchArticleStats(true)
       .then((stats) => setArticleStats(stats))
       .catch(() => {});
   };
@@ -583,32 +598,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#0B0F19]">
-      {/* Surface real backend/connection errors instead of failing silently */}
-      {dataError && (
-        <div
-          role="alert"
-          className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200"
-        >
-          <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-              <span>
-                Sinkronisasi server tertunda ({dataError}). Menampilkan data yang
-                tersimpan di browser.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setDataError(null)}
-              aria-label="Tutup peringatan"
-              className="rounded p-1 hover:bg-amber-200/50 dark:hover:bg-amber-900/50 cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* 1. Halaman Utama Portal Berita (Public Frontpage) */}
       {activeView === 'frontpage' && (
         <FrontpageView

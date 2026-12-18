@@ -304,6 +304,12 @@ export async function uploadNewsImage(
       return { url: localDataUrl, source: 'local' };
     }
 
+    const smallerFallback = await compressImageBlob(file, 800, 180 * 1024);
+    if (smallerFallback.blob.size <= 380 * 1024) {
+      const localDataUrl = await readFileAsDataUrl(smallerFallback.blob);
+      return { url: localDataUrl, source: 'local' };
+    }
+
     throw new Error(
       `Gagal mengunggah gambar: ${lastUploadError || 'Bucket penyimpanan belum tersedia.'}`
     );
