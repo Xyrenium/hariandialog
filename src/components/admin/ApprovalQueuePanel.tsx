@@ -16,6 +16,7 @@ import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
+  X,
 } from 'lucide-react';
 import {
   Article,
@@ -89,9 +90,32 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const previewPanelRef = useRef<HTMLDivElement | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const fullArticleCacheRef = useRef<Map<string, Article>>(new Map());
+  const [hydratedMap, setHydratedMap] = useState<Record<string, Article>>({});
+  const [loadingPreviewId, setLoadingPreviewId] = useState<string | null>(null);
+  const [loadingEditId, setLoadingEditId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Article | null>(null);
+  const [deleteModalError, setDeleteModalError] = useState<string | null>(null);
 
   const canReview = userRole === 'redaktur' || userRole === 'super_admin';
+
+  // Bersihkan cache detail saat daftar disegarkan (misal setelah edit / hapus / simpan)
+  useEffect(() => {
+    fullArticleCacheRef.current.clear();
+    setHydratedMap({});
+  }, [refreshToken]);
+
+  useEffect(() => {
+    if (!deleteTarget) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && busyAction !== 'delete') {
+        setDeleteTarget(null);
+        setDeleteModalError(null);
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [deleteTarget, busyAction]);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -150,16 +174,126 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
     totalCount > 0 || !loadingPage ? totalCount : localFallback.length;
   const totalPages = Math.max(1, Math.ceil(effectiveTotalCount / PAGE_SIZE));
 
-  const selected =
+  const selectedSummary =
     filtered.find((m) => m.id === selectedId) || filtered[0] || null;
+  const selected = selectedSummary
+    ? hydratedMap[selectedSummary.id] || selectedSummary
+    : null;
 
   useEffect(() => {
-    if (selected) {
-      setDraftNote(selected.editorNote || '');
-      setConfirmDeleteId(null);
+    if (selectedSummary) {
+      setDraftNote(selected?.editorNote || selectedSummary.editorNote || '');
       setActionError(null);
     }
-  }, [selected?.id]);
+  }, [selectedSummary?.id, selected?.editorNote]);
+
+  // Ambil naskah lengkap artikel saat dipilih di panel preview (hemat query tabel utama)
+  useEffect(() => {
+    if (!selectedSummary) return;
+    const hasBody =
+      Array.isArray(selectedSummary.content) && selectedSummary.content.length > 0;
+    if (hasBody || fullArticleCacheRef.current.has(selectedSummary.id)) return;
+
+    let cancelled = false;
+    setLoadingPreviewId(selectedSummary.id);
+    cmsService
+      .fetchArticleById(selectedSummary.id)
+      .then((fresh) => {
+        if (!fresh || cancelled) return;
+        fullArticleCacheRef.current.set(selectedSummary.id, fresh);
+        setHydratedMap((prev) => ({ ...prev, [selectedSummary.id]: fresh }));
+      })
+      .catch(() => {
+        // Diam-diam pertahankan ringkasan daftar bila gagal memuat naskah penuh
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingPreviewId((curr) => (curr === selectedSummary.id ? null : curr));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSummary?.id, refreshToken]);
+
+  const handleEditClick = async (item: Article) => {
+    if (loadingEditId || busyAction) return;
+    setActionError(null);
+
+    const cached = fullArticleCacheRef.current.get(item.id);
+    if (cached && Array.isArray(cached.content) && cached.content.length > 0) {
+      onEditArticle(cached);
+      return;
+    }
+
+    if (Array.isArray(item.content) && item.content.length > 0) {
+      onEditArticle(item);
+      return;
+    }
+
+    setLoadingEditId(item.id);
+    try {
+      let full = await cmsService.fetchArticleById(item.id);
+      if ((!full || !Array.isArray(full.content) || full.content.length === 0) && item.slug) {
+        const bySlug = await cmsService.fetchArticleBySlug(item.slug);
+        if (bySlug) full = bySlug;
+      }
+      const target = full || item;
+      fullArticleCacheRef.current.set(item.id, target);
+      setHydratedMap((prev) => ({ ...prev, [item.id]: target }));
+      onEditArticle(target);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal memuat isi lengkap artikel untuk diedit.'
+      );
+    } finally {
+      setLoadingEditId(null);
+    }
+  };
+
+  const openDeletePopup = (item: Article) => {
+    if (busyAction) return;
+    setDeleteModalError(null);
+    setDeleteTarget(item);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || busyAction) return;
+    const targetId = deleteTarget.id;
+    setDeleteModalError(null);
+    setActionError(null);
+    setBusyAction('delete');
+    try {
+      await onDeleteArticle(targetId);
+      fullArticleCacheRef.current.delete(targetId);
+      setHydratedMap((prev) => {
+        if (!(targetId in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[targetId];
+        return copy;
+      });
+      setPageItems((prev) => {
+        const next = prev.filter((a) => a.id !== targetId);
+        if (next.length === 0 && page > 1) {
+          setPage((p) => Math.max(1, p - 1));
+        }
+        return next;
+      });
+      setTotalCount((c) => Math.max(0, c - 1));
+      if (selectedId === targetId) setSelectedId('');
+      setDeleteTarget(null);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menghapus artikel.';
+      setDeleteModalError(msg);
+      setActionError(msg);
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   const runAction = async (label: string, fn: () => Promise<void>) => {
     if (busyAction) return;
@@ -374,22 +508,26 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => onEditArticle(item)}
+                            disabled={loadingEditId === item.id || Boolean(busyAction)}
+                            onClick={() => handleEditClick(item)}
                             title="Edit Artikel"
-                            className="rounded-md border border-neutral-200 dark:border-neutral-700 p-1.5 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+                            aria-label={`Edit ${item.title}`}
+                            className="rounded-md border border-neutral-200 dark:border-neutral-700 p-1.5 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-50"
                           >
-                            <Edit3 className="h-3.5 w-3.5" />
+                            {loadingEditId === item.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Edit3 className="h-3.5 w-3.5" />
+                            )}
                           </button>
                           {canReview && (
                             <button
                               type="button"
-                              onClick={() =>
-                                setConfirmDeleteId((curr) =>
-                                  curr === item.id ? null : item.id
-                                )
-                              }
+                              disabled={Boolean(busyAction)}
+                              onClick={() => openDeletePopup(item)}
                               title="Hapus Artikel"
-                              className="rounded-md border border-rose-500/30 p-1.5 text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                              aria-label={`Hapus ${item.title}`}
+                              className="rounded-md border border-rose-500/30 p-1.5 text-rose-600 hover:bg-rose-500/10 cursor-pointer disabled:opacity-50"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -459,55 +597,32 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => onEditArticle(selected)}
+                  disabled={loadingEditId === selected.id || Boolean(busyAction)}
+                  onClick={() => handleEditClick(selected)}
                   title="Edit Naskah"
-                  className="inline-flex items-center gap-1 rounded-md border border-neutral-200 dark:border-neutral-700 px-2.5 py-1 text-xs font-semibold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md border border-neutral-200 dark:border-neutral-700 px-2.5 py-1 text-xs font-semibold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-50"
                 >
-                  <Edit3 className="h-3.5 w-3.5" />
-                  <span>Edit</span>
+                  {loadingEditId === selected.id ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Edit3 className="h-3.5 w-3.5" />
+                  )}
+                  <span>{loadingEditId === selected.id ? 'Memuat...' : 'Edit'}</span>
                 </button>
                 {canReview && (
                   <button
                     type="button"
-                    onClick={() => setConfirmDeleteId(selected.id)}
+                    disabled={Boolean(busyAction)}
+                    onClick={() => openDeletePopup(selected)}
                     title="Hapus Naskah"
-                    className="inline-flex items-center justify-center rounded-md border border-rose-500/30 p-1.5 text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                    aria-label="Hapus Naskah"
+                    className="inline-flex items-center justify-center rounded-md border border-rose-500/30 p-1.5 text-rose-600 hover:bg-rose-500/10 cursor-pointer disabled:opacity-50"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 )}
               </div>
             </div>
-
-            {confirmDeleteId === selected.id && (
-              <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs space-y-2">
-                <p className="font-semibold text-rose-800 dark:text-rose-200">
-                  Hapus artikel "{selected.title.slice(0, 60)}..." secara permanen?
-                </p>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={Boolean(busyAction)}
-                    onClick={() =>
-                      runAction('delete', async () => {
-                        await onDeleteArticle(selected.id);
-                        setConfirmDeleteId(null);
-                      })
-                    }
-                    className="rounded-md bg-rose-600 px-3 py-1.5 font-bold text-white hover:bg-rose-700 cursor-pointer disabled:opacity-60"
-                  >
-                    {busyAction === 'delete' ? 'Menghapus...' : 'Ya, Hapus Permanen'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteId(null)}
-                    className="rounded-md border border-neutral-300 dark:border-neutral-700 px-3 py-1.5 font-semibold text-neutral-700 dark:text-neutral-300 cursor-pointer"
-                  >
-                    Batal
-                  </button>
-                </div>
-              </div>
-            )}
 
             {actionError && (
               <div className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-700 dark:text-rose-300">
@@ -527,11 +642,19 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
                 {selected.title}
               </h3>
               <div className="mt-3 max-h-48 overflow-y-auto text-xs leading-relaxed text-neutral-600 dark:text-neutral-300 pr-1">
-                <RichArticleContent
-                  paragraphs={selected.content}
-                  compact
-                  className="space-y-2"
-                />
+                {loadingPreviewId === selected.id &&
+                (!selected.content || selected.content.length === 0) ? (
+                  <div className="flex items-center gap-2 py-3 text-neutral-400">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C81E1E]" />
+                    <span>Memuat isi naskah...</span>
+                  </div>
+                ) : (
+                  <RichArticleContent
+                    paragraphs={selected.content}
+                    compact
+                    className="space-y-2"
+                  />
+                )}
               </div>
             </div>
 
@@ -688,6 +811,113 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
           </div>
         )}
       </div>
+
+      {/* Popup Konfirmasi Hapus Artikel */}
+      {deleteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-article-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+          onClick={() => {
+            if (busyAction !== 'delete') {
+              setDeleteTarget(null);
+              setDeleteModalError(null);
+            }
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#111827] p-5 sm:p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400">
+                  <Trash2 className="h-5 w-5" />
+                </span>
+                <div>
+                  <h3
+                    id="delete-article-dialog-title"
+                    className="text-base font-bold text-neutral-900 dark:text-white"
+                  >
+                    Hapus Artikel Permanen?
+                  </h3>
+                  <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+                    Tindakan ini tidak dapat dibatalkan.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={busyAction === 'delete'}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteModalError(null);
+                }}
+                aria-label="Tutup dialog"
+                className="rounded-lg p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 dark:hover:bg-neutral-800 dark:hover:text-neutral-200 cursor-pointer disabled:opacity-40"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/70 p-3.5 space-y-1">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#C81E1E] dark:text-orange-400">
+                {deleteTarget.category} · {STATUS_LABELS[deleteTarget.status]}
+              </p>
+              <p className="text-sm font-bold leading-snug text-neutral-900 dark:text-white line-clamp-3">
+                {deleteTarget.title}
+              </p>
+              <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                Oleh {deleteTarget.author} · {deleteTarget.publishedAt}
+              </p>
+            </div>
+
+            <p className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
+              Artikel ini akan dihapus permanen dari database portal berita dan tidak akan tampil lagi di beranda maupun Mode Swipe.
+            </p>
+
+            {deleteModalError && (
+              <div className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{deleteModalError}</span>
+              </div>
+            )}
+
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={busyAction === 'delete'}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteModalError(null);
+                }}
+                className="w-full sm:w-auto rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-4 py-2 text-xs font-semibold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={busyAction === 'delete'}
+                onClick={handleConfirmDelete}
+                className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 cursor-pointer disabled:opacity-60"
+              >
+                {busyAction === 'delete' ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Menghapus...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Ya, Hapus Permanen</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

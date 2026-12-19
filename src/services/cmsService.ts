@@ -647,7 +647,11 @@ async function mutateArticleWithSchemaFallback(
 
     if (!error) {
       if (data) return data as SupabaseRow;
-      if (mode === 'update') return workingPayload;
+      if (mode === 'update') {
+        throw new Error(
+          'Perubahan artikel tidak tersimpan di server (izin ubah/RLS ditolak atau sesi login berakhir). Silakan login ulang dan coba lagi.'
+        );
+      }
       throw new Error('Respons Supabase kosong setelah menyimpan artikel.');
     }
 
@@ -2478,9 +2482,26 @@ export const cmsService = {
     await initSupabaseRuntime();
     const client = getSupabaseClient();
     if (client) {
-      const { error } = await client.from('articles').delete().eq('id', id);
+      const { data: deletedRows, error } = await client
+        .from(ARTICLES_TABLE)
+        .delete()
+        .eq('id', id)
+        .select('id');
       if (error) {
         throw new Error(formatSupabaseError(error, 'Gagal menghapus artikel di Supabase'));
+      }
+      if (!Array.isArray(deletedRows) || deletedRows.length === 0) {
+        // Periksa apakah baris sebenarnya masih ada (indikasi kuat blokir RLS atau sesi expired)
+        const { data: stillExists } = await client
+          .from(ARTICLES_TABLE)
+          .select('id')
+          .eq('id', id)
+          .maybeSingle();
+        if (stillExists?.id) {
+          throw new Error(
+            'Artikel tidak dapat dihapus di server (izin hapus/RLS ditolak atau sesi login telah berakhir). Silakan login ulang atau periksa policy DELETE tabel articles di Supabase.'
+          );
+        }
       }
     }
     const updatedLocal = this.getAllArticles().filter((a) => a.id !== id);
