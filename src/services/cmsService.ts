@@ -56,11 +56,18 @@ const DEFAULT_CHECKLIST: ArticleChecklist = {
   seoTagsReady: false,
 };
 
-const ARTICLES_WRITE_TABLE = 'articles';
-const ARTICLES_VIEW_NAME = 'articles_with_views';
-const SAFE_LIGHT_ARTICLE_COLUMNS =
-  'id,slug,title,category,status,author,author_role,read_time,legacy_views,views,image_url,image_urls,image_caption,visual_theme,excerpt,swipe_points,swipe_summary,swipe_order,swipe_active,tags,is_hero,is_breaking,published_at,updated_at,created_at';
-let articlesWithViewsAvailable = true;
+const ARTICLES_TABLE = 'articles';
+// Kolom ringan eksplisit untuk daftar/card artikel (TANPA kolom content HTML besar)
+const ARTICLE_LIST_COLUMNS =
+  'id,slug,title,excerpt,category,status,author,author_role,read_time,thumbnail_url,image_url,image_urls,image_caption,visual_theme,swipe_summary,swipe_active,tags,is_hero,is_breaking,published_at,updated_at,created_at,legacy_views,views';
+const ARTICLE_LIST_MINIMAL_COLUMNS =
+  'id,slug,title,excerpt,category,status,author,thumbnail_url,published_at,legacy_views,views';
+// Kolom lengkap khusus halaman detail artikel & simpan editor
+const ARTICLE_DETAIL_COLUMNS = `${ARTICLE_LIST_COLUMNS},content,swipe_points,swipe_order,editor_notes,checklist,scheduled_at`;
+const ADS_SLOT_COLUMNS =
+  'slot_name,ad_type,adsense_code,banner_image_url,target_url,swipe_interval,is_active,updated_at';
+
+let popularRpcAvailable = true;
 let statsRpcAvailable = true;
 
 let popularCache: { ts: number; limit: number; items: Article[] } | null = null;
@@ -68,8 +75,14 @@ let popularInFlight: Promise<Article[]> | null = null;
 let statsCache: { ts: number; data: ArticleStats } | null = null;
 let statsInFlight: Promise<ArticleStats> | null = null;
 
-function getArticlesReadTable(): string {
-  return articlesWithViewsAvailable ? ARTICLES_VIEW_NAME : ARTICLES_WRITE_TABLE;
+function isMissingRpcError(err: { message?: string; code?: string } | null | undefined): boolean {
+  if (!err) return false;
+  const msg = err.message || '';
+  return (
+    err.code === 'PGRST202' ||
+    err.code === '42883' ||
+    /function .* does not exist|Could not find the function/i.test(msg)
+  );
 }
 
 function isMissingRelationError(err: { message?: string; code?: string } | null | undefined): boolean {
@@ -486,7 +499,9 @@ function mapRowToArticle(row: SupabaseRow): Article {
           Math.max(0, Number(row.views ?? 0) || 0),
     imageUrl: combinedImages[0] ?? null,
     imageUrls: combinedImages,
-    imageCaption: cleanMigratedPlainText(row.image_caption ?? row.imageCaption ?? ''),
+    imageCaption: cleanMigratedPlainText(
+      row.image_caption ?? row.imageCaption ?? row.thumbnail_caption ?? ''
+    ),
     visualTheme:
       row.visual_theme === 'charcoal' ||
       row.visual_theme === 'amber' ||
@@ -616,12 +631,16 @@ async function mutateArticleWithSchemaFallback(
       error: { message?: string; code?: string; details?: string } | null;
     } =
       mode === 'insert'
-        ? await client.from('articles').insert(workingPayload).select('*').single()
+        ? await client
+            .from(ARTICLES_TABLE)
+            .insert(workingPayload)
+            .select(ARTICLE_DETAIL_COLUMNS as '*')
+            .single()
         : await client
-            .from('articles')
+            .from(ARTICLES_TABLE)
             .update(workingPayload)
             .eq('id', articleId!)
-            .select('*')
+            .select(ARTICLE_DETAIL_COLUMNS as '*')
             .maybeSingle();
 
     const { data, error } = result;
@@ -1567,16 +1586,16 @@ export const cmsService = {
     }
 
     try {
-      // Query utama diselaraskan dengan index (status, published_at DESC) agar selalu cepat (<50ms)
-      const queryLatestIndexed = async (tableName: string, limit: number, lightOnly: boolean) => {
-        const cols = (lightOnly ? SAFE_LIGHT_ARTICLE_COLUMNS : '*') as '*';
+      // Query langsung ke public.articles dengan kolom ringan eksplisit (TANPA content, TANPA SELECT *, TANPA articles_with_views)
+      const queryLatestIndexed = async (limit: number, minimalOnly: boolean) => {
+        const cols = (minimalOnly ? ARTICLE_LIST_MINIMAL_COLUMNS : ARTICLE_LIST_COLUMNS) as '*';
         let res = await client
-          .from(tableName)
+          .from(ARTICLES_TABLE)
           .select(cols)
           .eq('status', 'published')
           .not('published_at', 'is', null)
           .order('published_at', { ascending: false })
-          .range(0, limit - 1);
+          .limit(limit);
 
         if (
           res.error &&
@@ -1584,31 +1603,28 @@ export const cmsService = {
             /column .* does not exist/i.test(res.error.message || ''))
         ) {
           res = await client
-            .from(tableName)
-            .select(cols)
+            .from(ARTICLES_TABLE)
+            .select(ARTICLE_LIST_MINIMAL_COLUMNS as '*')
             .eq('status', 'published')
-            .range(0, limit - 1);
+            .order('published_at', { ascending: false })
+            .limit(limit);
         }
         return res;
       };
 
-      let latestQuery = await queryLatestIndexed(getArticlesReadTable(), 54, false);
-      if (latestQuery.error && articlesWithViewsAvailable && isMissingRelationError(latestQuery.error)) {
-        articlesWithViewsAvailable = false;
-        latestQuery = await queryLatestIndexed(ARTICLES_WRITE_TABLE, 54, false);
-      }
+      let latestQuery = await queryLatestIndexed(36, false);
 
-      // Fallback progresif bila database sibuk / timeout: kolom ringan + batch kecil
+      // Fallback progresif bila database sibuk / timeout: kolom minimal + batch kecil
       if (latestQuery.error && isStatementTimeoutError(latestQuery.error)) {
-        latestQuery = await queryLatestIndexed(ARTICLES_WRITE_TABLE, 24, true);
+        latestQuery = await queryLatestIndexed(20, true);
       }
 
       if (!latestQuery.error && (!latestQuery.data || latestQuery.data.length === 0)) {
         latestQuery = await client
-          .from(ARTICLES_WRITE_TABLE)
-          .select(SAFE_LIGHT_ARTICLE_COLUMNS as '*')
+          .from(ARTICLES_TABLE)
+          .select(ARTICLE_LIST_MINIMAL_COLUMNS as '*')
           .order('created_at', { ascending: false })
-          .range(0, 23);
+          .limit(20);
       }
 
       if (latestQuery.error) {
@@ -1703,13 +1719,16 @@ export const cmsService = {
       const from = (page - 1) * pageSize;
       const to = from + pageSize - 1;
 
-      const buildQuery = (
-        tableName: string,
-        opts: { withOrder: boolean; lightOnly: boolean; withCount: boolean }
-      ) => {
-        const cols = (opts.lightOnly ? SAFE_LIGHT_ARTICLE_COLUMNS : '*') as '*';
+      const buildQuery = (opts: {
+        withOrder: boolean;
+        minimalOnly: boolean;
+        withCount: boolean;
+      }) => {
+        const cols = (opts.minimalOnly
+          ? ARTICLE_LIST_MINIMAL_COLUMNS
+          : ARTICLE_LIST_COLUMNS) as '*';
         let q = client
-          .from(tableName)
+          .from(ARTICLES_TABLE)
           .select(cols, opts.withCount ? { count: 'estimated' } : undefined)
           .eq('status', 'published');
 
@@ -1734,32 +1753,20 @@ export const cmsService = {
             .order('published_at', { ascending: false });
         }
 
-        const limitTo = opts.lightOnly ? Math.min(to, from + 15) : to;
+        const limitTo = opts.minimalOnly ? Math.min(to, from + 15) : to;
         return q.range(from, limitTo);
       };
 
-      let { data, count, error } = await buildQuery(getArticlesReadTable(), {
+      let { data, count, error } = await buildQuery({
         withOrder: true,
-        lightOnly: false,
+        minimalOnly: false,
         withCount: true,
       });
 
-      if (error && articlesWithViewsAvailable && isMissingRelationError(error)) {
-        articlesWithViewsAvailable = false;
-        const fallbackRes = await buildQuery(ARTICLES_WRITE_TABLE, {
-          withOrder: true,
-          lightOnly: false,
-          withCount: true,
-        });
-        data = fallbackRes.data;
-        count = fallbackRes.count;
-        error = fallbackRes.error;
-      }
-
       if (error && isStatementTimeoutError(error)) {
-        const timeoutRetry = await buildQuery(ARTICLES_WRITE_TABLE, {
+        const timeoutRetry = await buildQuery({
           withOrder: false,
-          lightOnly: true,
+          minimalOnly: true,
           withCount: false,
         });
         data = timeoutRetry.data;
@@ -1772,9 +1779,9 @@ export const cmsService = {
         (error.code === '42703' ||
           /column .* does not exist/i.test(error.message || ''))
       ) {
-        const retry = await buildQuery(ARTICLES_WRITE_TABLE, {
+        const retry = await buildQuery({
           withOrder: false,
-          lightOnly: false,
+          minimalOnly: true,
           withCount: false,
         });
         data = retry.data;
@@ -1855,13 +1862,16 @@ export const cmsService = {
       const from = (page - 1) * pageSize;
       const to = from + pageSize - 1;
 
-      const buildQuery = (
-        tableName: string,
-        opts: { withOrder: boolean; lightOnly: boolean; withCount: boolean }
-      ) => {
-        const cols = (opts.lightOnly ? SAFE_LIGHT_ARTICLE_COLUMNS : '*') as '*';
+      const buildQuery = (opts: {
+        withOrder: boolean;
+        minimalOnly: boolean;
+        withCount: boolean;
+      }) => {
+        const cols = (opts.minimalOnly
+          ? ARTICLE_LIST_MINIMAL_COLUMNS
+          : ARTICLE_LIST_COLUMNS) as '*';
         let q = client
-          .from(tableName)
+          .from(ARTICLES_TABLE)
           .select(cols, opts.withCount ? { count: 'estimated' } : undefined);
         if (status !== 'all') {
           q = q.eq('status', status);
@@ -1878,32 +1888,20 @@ export const cmsService = {
         if (opts.withOrder) {
           q = q.order('published_at', { ascending: false });
         }
-        const limitTo = opts.lightOnly ? Math.min(to, from + 24) : to;
+        const limitTo = opts.minimalOnly ? Math.min(to, from + 24) : to;
         return q.range(from, limitTo);
       };
 
-      let { data, count, error } = await buildQuery(getArticlesReadTable(), {
+      let { data, count, error } = await buildQuery({
         withOrder: true,
-        lightOnly: false,
+        minimalOnly: false,
         withCount: true,
       });
 
-      if (error && articlesWithViewsAvailable && isMissingRelationError(error)) {
-        articlesWithViewsAvailable = false;
-        const fallbackRes = await buildQuery(ARTICLES_WRITE_TABLE, {
-          withOrder: true,
-          lightOnly: false,
-          withCount: true,
-        });
-        data = fallbackRes.data;
-        count = fallbackRes.count;
-        error = fallbackRes.error;
-      }
-
       if (error && isStatementTimeoutError(error)) {
-        const timeoutRetry = await buildQuery(ARTICLES_WRITE_TABLE, {
+        const timeoutRetry = await buildQuery({
           withOrder: false,
-          lightOnly: true,
+          minimalOnly: true,
           withCount: false,
         });
         data = timeoutRetry.data;
@@ -1916,9 +1914,9 @@ export const cmsService = {
         (error.code === '42703' ||
           /column .* does not exist/i.test(error.message || ''))
       ) {
-        const retry = await buildQuery(ARTICLES_WRITE_TABLE, {
+        const retry = await buildQuery({
           withOrder: false,
-          lightOnly: false,
+          minimalOnly: true,
           withCount: false,
         });
         data = retry.data;
@@ -1992,57 +1990,64 @@ export const cmsService = {
     const loadPopular = async (): Promise<Article[]> => {
       try {
         const fetchLimit = Math.max(limit, 5);
-        const runQuery = (tableName: string, orderColumn: 'total_views' | 'views') =>
-          client
-            .from(tableName)
-            .select('*')
-            .eq('status', 'published')
-            .order(orderColumn, { ascending: false })
-            .range(0, Math.max(0, fetchLimit - 1));
 
-        let res = await runQuery(
-          getArticlesReadTable(),
-          articlesWithViewsAvailable ? 'total_views' : 'views'
-        );
-
-        if (res.error && articlesWithViewsAvailable && isMissingRelationError(res.error)) {
-          articlesWithViewsAvailable = false;
-          res = await runQuery(ARTICLES_WRITE_TABLE, 'views');
-        } else if (
-          res.error &&
-          (res.error.code === '42703' || /column .* does not exist/i.test(res.error.message || ''))
-        ) {
-          res = await runQuery(ARTICLES_WRITE_TABLE, 'views');
-        }
-
-        // Bila index total_views belum dibuat di DB & query timeout, fallback ke 60 artikel terbaru terindeks lalu sort di JS
-        if (res.error && isStatementTimeoutError(res.error)) {
-          const fallbackRecent = await client
-            .from(getArticlesReadTable())
-            .select(SAFE_LIGHT_ARTICLE_COLUMNS)
-            .eq('status', 'published')
-            .not('published_at', 'is', null)
-            .order('published_at', { ascending: false })
-            .range(0, 59);
-
-          if (!fallbackRecent.error && Array.isArray(fallbackRecent.data)) {
-            const ranked = ((fallbackRecent.data ?? []) as unknown as SupabaseRow[])
-              .map((row) => mapRowToArticle(row))
-              .sort((a, b) => (b.totalViews ?? 0) - (a.totalViews ?? 0));
+        // 1. Utamakan RPC ringan `get_popular_articles` (menggunakan expression index, TANPA kolom content & TANPA SELECT *)
+        if (popularRpcAvailable) {
+          const { data: rpcData, error: rpcError } = await client.rpc(
+            'get_popular_articles',
+            { limit_count: fetchLimit }
+          );
+          if (!rpcError && Array.isArray(rpcData)) {
+            const ranked = (rpcData as unknown as SupabaseRow[]).map((row) =>
+              mapRowToArticle(row)
+            );
             popularCache = { ts: Date.now(), limit: fetchLimit, items: ranked };
             return ranked.slice(0, limit);
           }
+          if (rpcError && isMissingRpcError(rpcError)) {
+            popularRpcAvailable = false;
+          }
         }
 
-        if (res.error || !Array.isArray(res.data)) {
+        // 2. Fallback langsung ke tabel public.articles (BUKAN view articles_with_views, TANPA SELECT *, TANPA content)
+        const fallbackQuery = await client
+          .from(ARTICLES_TABLE)
+          .select(ARTICLE_LIST_COLUMNS as '*')
+          .eq('status', 'published')
+          .order('views', { ascending: false })
+          .limit(Math.max(fetchLimit, 15));
+
+        let rows: SupabaseRow[] | null =
+          !fallbackQuery.error && Array.isArray(fallbackQuery.data)
+            ? (fallbackQuery.data as unknown as SupabaseRow[])
+            : null;
+
+        if (!rows) {
+          const minimalFallback = await client
+            .from(ARTICLES_TABLE)
+            .select(ARTICLE_LIST_MINIMAL_COLUMNS as '*')
+            .eq('status', 'published')
+            .not('published_at', 'is', null)
+            .order('published_at', { ascending: false })
+            .limit(40);
+          if (!minimalFallback.error && Array.isArray(minimalFallback.data)) {
+            rows = minimalFallback.data as unknown as SupabaseRow[];
+          }
+        }
+
+        if (!rows) {
           return localSorted;
         }
 
-        const mapped = ((res.data ?? []) as unknown as SupabaseRow[]).map((row) =>
-          mapRowToArticle(row)
-        );
-        popularCache = { ts: Date.now(), limit: fetchLimit, items: mapped };
-        return mapped.slice(0, limit);
+        const ranked = rows
+          .map((row) => mapRowToArticle(row))
+          .sort((a, b) => {
+            const totalB = b.totalViews ?? (b.legacyViews ?? 0) + (b.views ?? 0);
+            const totalA = a.totalViews ?? (a.legacyViews ?? 0) + (a.views ?? 0);
+            return totalB - totalA;
+          });
+        popularCache = { ts: Date.now(), limit: fetchLimit, items: ranked };
+        return ranked.slice(0, limit);
       } catch {
         return localSorted;
       } finally {
@@ -2062,20 +2067,23 @@ export const cmsService = {
 
     try {
       let { data, error } = await client
-        .from(getArticlesReadTable())
-        .select('*')
+        .from(ARTICLES_TABLE)
+        .select(ARTICLE_DETAIL_COLUMNS as '*')
         .eq('id', id)
         .maybeSingle();
 
-      if (error && articlesWithViewsAvailable && isMissingRelationError(error)) {
-        articlesWithViewsAvailable = false;
-        const fallbackRes = await client
-          .from(ARTICLES_WRITE_TABLE)
-          .select('*')
+      if (
+        error &&
+        (error.code === '42703' ||
+          /column .* does not exist/i.test(error.message || ''))
+      ) {
+        const retry = await client
+          .from(ARTICLES_TABLE)
+          .select(`${ARTICLE_LIST_MINIMAL_COLUMNS},content` as '*')
           .eq('id', id)
           .maybeSingle();
-        data = fallbackRes.data;
-        error = fallbackRes.error;
+        data = retry.data;
+        error = retry.error;
       }
 
       if (error || !data) return localMatch;
@@ -2093,20 +2101,23 @@ export const cmsService = {
 
     try {
       let { data, error } = await client
-        .from(getArticlesReadTable())
-        .select('*')
+        .from(ARTICLES_TABLE)
+        .select(ARTICLE_DETAIL_COLUMNS as '*')
         .eq('slug', slug)
         .maybeSingle();
 
-      if (error && articlesWithViewsAvailable && isMissingRelationError(error)) {
-        articlesWithViewsAvailable = false;
-        const fallbackRes = await client
-          .from(ARTICLES_WRITE_TABLE)
-          .select('*')
+      if (
+        error &&
+        (error.code === '42703' ||
+          /column .* does not exist/i.test(error.message || ''))
+      ) {
+        const retry = await client
+          .from(ARTICLES_TABLE)
+          .select(`${ARTICLE_LIST_MINIMAL_COLUMNS},content` as '*')
           .eq('slug', slug)
           .maybeSingle();
-        data = fallbackRes.data;
-        error = fallbackRes.error;
+        data = retry.data;
+        error = retry.error;
       }
 
       if (error || !data) {
@@ -2371,6 +2382,7 @@ export const cmsService = {
     let resolvedTotalViews: number | undefined;
 
     // 1. Panggil endpoint server (/api/articles/view) yang melakukan filter bot & atomic RPC
+    let serverHandled = false;
     try {
       const apiRes = await fetch('/api/articles/view', {
         method: 'POST',
@@ -2379,11 +2391,16 @@ export const cmsService = {
       });
       if (apiRes.ok) {
         const payload = (await apiRes.json().catch(() => null)) as {
+          ok?: boolean;
+          skipped?: boolean;
           updated?: boolean;
           views?: number;
           legacyViews?: number;
           totalViews?: number;
         } | null;
+        if (payload?.skipped || payload?.ok) {
+          serverHandled = true;
+        }
         if (payload?.updated && typeof payload.totalViews === 'number') {
           resolvedViews = payload.views;
           resolvedLegacyViews = payload.legacyViews;
@@ -2394,9 +2411,9 @@ export const cmsService = {
       // Lanjut fallback RPC langsung bila endpoint tidak terjangkau
     }
 
-    // 2. Fallback langsung ke Supabase RPC increment_article_views (tetap atomic, tanpa read-then-write)
+    // 2. Fallback langsung ke Supabase RPC increment_article_views (hanya jika server tidak dapat dihubungi)
     const client = getSupabaseClient();
-    if (resolvedTotalViews === undefined && client && targetKey) {
+    if (!serverHandled && resolvedTotalViews === undefined && client && targetKey) {
       try {
         const { data, error } = await client.rpc('increment_article_views', {
           article_slug: targetKey,
@@ -2564,7 +2581,9 @@ export const cmsService = {
     }
 
     try {
-      const { data, error } = await client.from('ads_slots').select('*');
+      const { data, error } = await client
+        .from('ads_slots')
+        .select(ADS_SLOT_COLUMNS);
       if (error) {
         return {
           adSettings: localFallback,

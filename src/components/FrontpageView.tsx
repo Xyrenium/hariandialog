@@ -96,7 +96,7 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
   const [homeLoadingMore, setHomeLoadingMore] = useState<boolean>(false);
   const [homeHasMore, setHomeHasMore] = useState<boolean>(true);
 
-  // Popular articles ranked by total_views from articles_with_views
+  // Popular articles ranked by total_views = (legacy_views || 0) + (views || 0)
   const [remotePopularArticles, setRemotePopularArticles] = useState<Article[]>([]);
 
   // Sorotan Kilas Berita carousel state & refs
@@ -911,31 +911,21 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
         {!isDefaultHome && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 dark:border-neutral-800 pb-3">
             <div className="text-sm text-neutral-600 dark:text-neutral-300">
-              Menampilkan{' '}
-              <strong className="tabular-nums text-neutral-900 dark:text-white">
-                {filteredArticles.length.toLocaleString('id-ID')}
-              </strong>{' '}
-              dari{' '}
-              <strong className="tabular-nums text-neutral-900 dark:text-white">
-                {filteredTotalCount.toLocaleString('id-ID')}
-              </strong>{' '}
-              berita
               {selectedCategory !== 'SEMUA' && (
                 <span>
-                  {' '}
-                  · Kategori: <strong>{selectedCategory}</strong>
+                  Kategori: <strong className="text-neutral-900 dark:text-white">{selectedCategory}</strong>
                 </span>
               )}
               {selectedTag && (
                 <span>
-                  {' '}
-                  · Tag: <strong>{selectedTag}</strong>
+                  {selectedCategory !== 'SEMUA' ? ' · ' : ''}
+                  Tag: <strong className="text-neutral-900 dark:text-white">{selectedTag}</strong>
                 </span>
               )}
               {debouncedSearch && (
                 <span>
-                  {' '}
-                  · Kata kunci: <strong>“{debouncedSearch}”</strong>
+                  {selectedCategory !== 'SEMUA' || selectedTag ? ' · ' : ''}
+                  Kata kunci: <strong className="text-neutral-900 dark:text-white">“{debouncedSearch}”</strong>
                 </span>
               )}
             </div>
@@ -1204,7 +1194,7 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                       <span>
                         {remoteLoadingMore
                           ? 'Memuat berita...'
-                          : `Muat Lebih Banyak Berita (${filteredArticles.length.toLocaleString('id-ID')} / ${filteredTotalCount.toLocaleString('id-ID')})`}
+                          : 'Muat Lebih Banyak Berita'}
                       </span>
                     </button>
                   </div>
@@ -1225,9 +1215,7 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                         <span>
                           {homeLoadingMore
                             ? 'Memuat berita terbaru...'
-                            : `Muat Berita Terbaru Lainnya (${(
-                                articleStats?.published || publishedArticles.length
-                              ).toLocaleString('id-ID')} total tayang)`}
+                            : 'Muat Berita Terbaru Lainnya'}
                         </span>
                       </button>
                     </div>
@@ -1309,17 +1297,9 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                   className="border-t border-neutral-200 dark:border-neutral-800 pt-7"
                 >
                   <div className="mb-5 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <h2 className="font-editorial text-xl sm:text-2xl font-bold text-neutral-900 dark:text-white">
-                        {category}
-                      </h2>
-                      <span className="text-xs text-neutral-400 tabular-nums">
-                        {(
-                          articleStats?.categoryCounts?.[category] || items.length
-                        ).toLocaleString('id-ID')}{' '}
-                        berita
-                      </span>
-                    </div>
+                    <h2 className="font-editorial text-xl sm:text-2xl font-bold text-neutral-900 dark:text-white">
+                      {category}
+                    </h2>
                     <button
                       onClick={() => handleSelectCategory(category)}
                       className="inline-flex items-center gap-1 text-xs font-bold text-[#C81E1E] dark:text-orange-400 hover:underline cursor-pointer whitespace-nowrap"

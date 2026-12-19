@@ -5,6 +5,7 @@ export type NewsCategory =
   | 'EKONOMI'
   | 'IBUKOTA'
   | 'KESRA'
+  | 'PENDIDIKAN'
   | 'OLAHRAGA'
   | 'SERBA SERBI';
 

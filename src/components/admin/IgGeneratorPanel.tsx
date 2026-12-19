@@ -27,6 +27,7 @@ const CATEGORY_HASHTAG_MAP: Record<NewsCategory, string> = {
   EKONOMI: '#EkonomiIndonesia',
   IBUKOTA: '#InfoIbukota',
   KESRA: '#Kesra',
+  PENDIDIKAN: '#Pendidikan',
   OLAHRAGA: '#Olahraga',
   'SERBA SERBI': '#SerbaSerbi',
 };

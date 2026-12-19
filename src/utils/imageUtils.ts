@@ -1,5 +1,6 @@
 const DEFAULT_WP_ORIGIN = 'https://hariandialog.co.id';
 const DEFAULT_SUPABASE_ORIGIN = 'https://opfepmzewugjruxjedks.supabase.co';
+export const LOCAL_PLACEHOLDER_IMAGE = '/images/placeholder.jpg';
 
 const INVALID_IMAGE_VALUES = new Set([
   '',
@@ -10,6 +11,24 @@ const INVALID_IMAGE_VALUES = new Set([
   'nan',
   '[object object]',
 ]);
+
+export function isRemotePlaceholderImageUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  const trimmed = rawUrl.trim();
+  if (trimmed === LOCAL_PLACEHOLDER_IMAGE) return false;
+  return /(?:^|\/)(?:news-media\/)?placeholder\.(?:jpe?g|png|webp|gif|avif)(?:\?|#|$)/i.test(
+    trimmed
+  );
+}
+
+function isSupabaseStorageUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return /\.supabase\.co$/i.test(parsed.hostname) && parsed.pathname.includes('/storage/');
+  } catch {
+    return false;
+  }
+}
 
 function cleanRawString(raw: string): string {
   return raw
@@ -84,11 +103,15 @@ export function normalizeMigratedImageUrl(
 ): string {
   if (typeof raw !== 'string') return '';
   let val = cleanRawString(raw);
-  if (!val || INVALID_IMAGE_VALUES.has(val.toLowerCase())) {
+  if (!val || INVALID_IMAGE_VALUES.has(val.toLowerCase()) || isRemotePlaceholderImageUrl(val)) {
     return '';
   }
 
   if (val.startsWith('data:image/') || val.startsWith('blob:')) {
+    return val;
+  }
+
+  if (val === LOCAL_PLACEHOLDER_IMAGE || /^\/images\//i.test(val)) {
     return val;
   }
 
@@ -264,12 +287,17 @@ export function extractImagesFromHtmlContent(
  */
 export function buildImageCandidates(rawUrl: string): string[] {
   const normalized = normalizeMigratedImageUrl(rawUrl);
-  if (!normalized) return [];
+  if (!normalized || isRemotePlaceholderImageUrl(normalized)) return [];
   if (
     normalized.startsWith('data:') ||
     normalized.startsWith('blob:') ||
     normalized.startsWith('/')
   ) {
+    return [normalized];
+  }
+
+  // Jangan proxy ulang URL Supabase Storage agar tidak menggandakan beban / memicu 429
+  if (isSupabaseStorageUrl(normalized)) {
     return [normalized];
   }
 
@@ -301,7 +329,7 @@ export function buildImageCandidates(rawUrl: string): string[] {
     candidates.push(normalized);
   }
 
-  // Fallback melalui endpoint proxy same-origin (/api/proxy-image)
+  // Fallback melalui endpoint proxy same-origin (/api/proxy-image) khusus domain eksternal non-Supabase
   candidates.push(`/api/proxy-image?url=${encodeURIComponent(normalized)}`);
 
   // Jika URL awal masih http://, siapkan juga proxy versi https://

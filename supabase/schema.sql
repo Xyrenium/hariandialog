@@ -142,8 +142,9 @@ begin
 end $$;
 
 create index if not exists idx_articles_status_published on public.articles (status, published_at desc);
-create index if not exists idx_articles_pub_published_at on public.articles (published_at desc) where status = 'published';
+create index if not exists idx_articles_pub_published_at on public.articles (published_at desc nulls last) where status = 'published';
 create index if not exists idx_articles_pub_latest on public.articles (status, published_at desc nulls last, updated_at desc);
+create index if not exists idx_articles_pub_category_published_at on public.articles (category, published_at desc nulls last) where status = 'published';
 create index if not exists idx_articles_all_latest on public.articles (published_at desc nulls last, updated_at desc);
 create index if not exists idx_articles_pub_total_views on public.articles ((coalesce(legacy_views, 0) + coalesce(views, 0)) desc) where status = 'published';
 create index if not exists idx_articles_slug on public.articles (slug);
@@ -307,3 +308,47 @@ $$;
 revoke all on function public.get_article_stats() from public;
 grant execute on function public.get_article_stats() to anon, authenticated;
 
+-- 8. Lightweight RPC get_popular_articles (tanpa kolom content HTML besar)
+create or replace function public.get_popular_articles(limit_count integer default 5)
+returns table (
+  id uuid,
+  slug text,
+  title text,
+  excerpt text,
+  category text,
+  status text,
+  author text,
+  thumbnail_url text,
+  image_url text,
+  published_at timestamptz,
+  legacy_views bigint,
+  views bigint,
+  total_views bigint
+)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    a.id,
+    a.slug,
+    a.title,
+    a.excerpt,
+    a.category,
+    a.status,
+    a.author,
+    nullif(a.thumbnail_url, '') as thumbnail_url,
+    nullif(a.image_url, '') as image_url,
+    a.published_at,
+    coalesce(a.legacy_views, 0)::bigint as legacy_views,
+    coalesce(a.views, 0)::bigint as views,
+    (coalesce(a.legacy_views, 0) + coalesce(a.views, 0))::bigint as total_views
+  from public.articles a
+  where a.status = 'published'
+  order by (coalesce(a.legacy_views, 0) + coalesce(a.views, 0)) desc
+  limit least(greatest(coalesce(limit_count, 5), 1), 20);
+$$;
+
+revoke all on function public.get_popular_articles(integer) from public;
+grant execute on function public.get_popular_articles(integer) to anon, authenticated;

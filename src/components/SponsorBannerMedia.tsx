@@ -69,7 +69,12 @@ export const SponsorBannerMedia: React.FC<SponsorBannerMediaProps> = ({
       alt={banner.title || banner.clientName || 'Banner Sponsor'}
       loading="lazy"
       referrerPolicy="no-referrer"
-      onError={() => setImgAttempt((prev) => prev + 1)}
+      onError={(e) => {
+        if (imgAttempt >= imageCandidates.length - 1) {
+          e.currentTarget.onerror = null;
+        }
+        setImgAttempt((prev) => prev + 1);
+      }}
       className="block w-full h-auto"
     />
   );

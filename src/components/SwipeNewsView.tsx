@@ -28,9 +28,13 @@ import {
 } from '../services/cmsService';
 import { getActiveBannersByPosition } from '../utils/sponsorUtils';
 import { buildSmartSwipePoints } from '../utils/swipeSummary';
-import { buildImageCandidates } from '../utils/imageUtils';
+import {
+  isRemotePlaceholderImageUrl,
+  LOCAL_PLACEHOLDER_IMAGE,
+  normalizeMigratedImageUrl,
+} from '../utils/imageUtils';
 import { SponsorBannerMedia } from './SponsorBannerMedia';
-import { BrandLogo } from './BrandLogo';
+import { BrandLogo, CUSTOM_LOGO_PATH } from './BrandLogo';
 
 const MAX_SWIPE_PER_CATEGORY = 30;
 
@@ -50,7 +54,6 @@ type SwipeSlide =
 
 export const SwipeNewsView: React.FC<SwipeNewsViewProps> = ({
   articles,
-  articleStats,
   adSettings,
   initialArticleId,
   onClose,
@@ -128,25 +131,6 @@ export const SwipeNewsView: React.FC<SwipeNewsViewProps> = ({
     };
   }, [selectedCategory]);
 
-  // Count articles per category (prefer exact DB counts when available)
-  const categoryCounts = useMemo(() => {
-    const counts = new Map<NewsCategory, number>();
-    for (const art of sortedArticles) {
-      counts.set(art.category, (counts.get(art.category) || 0) + 1);
-    }
-    return counts;
-  }, [sortedArticles]);
-
-  const totalPublishedCount = Math.max(
-    sortedArticles.length,
-    articleStats?.published || 0
-  );
-
-  const getCategoryCount = (cat: NewsCategory) => {
-    const dbCount = articleStats?.categoryCounts?.[cat];
-    if (typeof dbCount === 'number' && dbCount > 0) return dbCount;
-    return categoryCounts.get(cat) || 0;
-  };
 
   const filteredArticles = useMemo(() => {
     if (selectedCategory === 'SEMUA') {
@@ -334,15 +318,29 @@ export const SwipeNewsView: React.FC<SwipeNewsViewProps> = ({
       ? currentSlide.article.imageUrls?.[0] || currentSlide.article.imageUrl
       : null;
 
-  const [bgAttemptIdx, setBgAttemptIdx] = useState(0);
-  const bgImageCandidates = useMemo(
-    () => (newsSlideImage ? buildImageCandidates(newsSlideImage) : []),
-    [newsSlideImage]
-  );
-  useEffect(() => {
-    setBgAttemptIdx(0);
+  const normalizedBgUrl = useMemo(() => {
+    const norm = newsSlideImage ? normalizeMigratedImageUrl(newsSlideImage) : '';
+    return norm && !isRemotePlaceholderImageUrl(norm) ? norm : LOCAL_PLACEHOLDER_IMAGE;
   }, [newsSlideImage]);
-  const activeBgImage = bgImageCandidates[bgAttemptIdx] || null;
+
+  const [bgSrc, setBgSrc] = useState<string>(normalizedBgUrl);
+  const [bgFallenBack, setBgFallenBack] = useState<boolean>(
+    normalizedBgUrl === LOCAL_PLACEHOLDER_IMAGE
+  );
+
+  useEffect(() => {
+    setBgSrc(normalizedBgUrl);
+    setBgFallenBack(normalizedBgUrl === LOCAL_PLACEHOLDER_IMAGE);
+  }, [normalizedBgUrl]);
+
+  const handleBgImageError = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    if (bgFallenBack || bgSrc === LOCAL_PLACEHOLDER_IMAGE) {
+      e.currentTarget.onerror = null;
+      return;
+    }
+    setBgFallenBack(true);
+    setBgSrc(LOCAL_PLACEHOLDER_IMAGE);
+  };
 
   return (
     <div className="min-h-screen bg-neutral-950 text-white flex flex-col lg:flex-row items-center justify-center gap-6 lg:gap-8 px-0 sm:px-6 py-0 sm:py-6">
@@ -388,12 +386,10 @@ export const SwipeNewsView: React.FC<SwipeNewsViewProps> = ({
             }
             className="w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs font-semibold text-white focus:border-[#C81E1E] focus:outline-none cursor-pointer"
           >
-            <option value="SEMUA">
-              Semua Kategori ({totalPublishedCount.toLocaleString('id-ID')})
-            </option>
+            <option value="SEMUA">Semua Kategori</option>
             {NEWS_CATEGORIES.map((cat) => (
               <option key={cat} value={cat}>
-                {cat} ({getCategoryCount(cat).toLocaleString('id-ID')})
+                {cat}
               </option>
             ))}
           </select>
@@ -480,8 +476,7 @@ export const SwipeNewsView: React.FC<SwipeNewsViewProps> = ({
                   : selectedCategory}
               </span>
             </span>
-            <span className="flex items-center gap-1.5 shrink-0 text-[10px] font-mono-tabular text-neutral-400">
-              <span>{filteredArticles.length} berita</span>
+            <span className="flex items-center shrink-0 text-neutral-400">
               <ChevronDown
                 className={`h-3.5 w-3.5 transition-transform ${
                   categoryMenuOpen ? 'rotate-180 text-[#F97316]' : ''
@@ -504,35 +499,28 @@ export const SwipeNewsView: React.FC<SwipeNewsViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleSelectCategory('SEMUA')}
-                className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                className={`flex w-full items-center rounded-lg px-3 py-2.5 text-xs font-semibold transition-colors cursor-pointer ${
                   selectedCategory === 'SEMUA'
                     ? 'bg-[#C81E1E] text-white'
                     : 'text-neutral-200 hover:bg-neutral-800'
                 }`}
               >
-                <span>Semua Kategori (Maks. {MAX_SWIPE_PER_CATEGORY})</span>
-                <span className="font-mono-tabular text-[11px] opacity-80">
-                  {totalPublishedCount.toLocaleString('id-ID')}
-                </span>
+                <span>Semua Kategori</span>
               </button>
               {NEWS_CATEGORIES.map((cat) => {
-                const count = getCategoryCount(cat);
                 const active = selectedCategory === cat;
                 return (
                   <button
                     key={cat}
                     type="button"
                     onClick={() => handleSelectCategory(cat)}
-                    className={`mt-0.5 flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    className={`mt-0.5 flex w-full items-center rounded-lg px-3 py-2.5 text-xs font-semibold transition-colors cursor-pointer ${
                       active
                         ? 'bg-[#C81E1E] text-white'
                         : 'text-neutral-200 hover:bg-neutral-800'
                     }`}
                   >
                     <span>{cat}</span>
-                    <span className="font-mono-tabular text-[11px] opacity-80">
-                      {count.toLocaleString('id-ID')}
-                    </span>
                   </button>
                 );
               })}
@@ -669,20 +657,33 @@ export const SwipeNewsView: React.FC<SwipeNewsViewProps> = ({
                 {currentSlide.type === 'news' ? (
                   <div className="relative h-full w-full flex flex-col justify-end">
                     {/* Full-bleed background visual */}
-                    {activeBgImage ? (
-                      <img
-                        src={activeBgImage}
-                        alt={currentSlide.article.title}
-                        referrerPolicy="no-referrer"
-                        onError={() => setBgAttemptIdx((idx) => idx + 1)}
-                        className="absolute inset-0 h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="absolute inset-0 bg-gradient-to-br from-[#8B1111] via-[#1E293B] to-[#0B0F19]" />
-                    )}
+                    <img
+                      src={bgSrc}
+                      alt={currentSlide.article.title}
+                      referrerPolicy="no-referrer"
+                      onError={handleBgImageError}
+                      className="absolute inset-0 h-full w-full object-cover"
+                    />
 
                     {/* Measured Dark Scrim for High Readability */}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/60 to-black/20" />
+
+                    {(bgFallenBack || bgSrc === LOCAL_PLACEHOLDER_IMAGE) && (
+                      <div className="pointer-events-none absolute inset-x-0 top-24 z-10 flex justify-center px-6">
+                        <div className="rounded-xl bg-white/95 px-5 py-2.5 shadow-lg ring-1 ring-white/40">
+                          <img
+                            src={CUSTOM_LOGO_PATH}
+                            alt="Harian Dialog"
+                            loading="lazy"
+                            decoding="async"
+                            onError={(e) => {
+                              e.currentTarget.onerror = null;
+                            }}
+                            className="h-12 w-auto object-contain"
+                          />
+                        </div>
+                      </div>
+                    )}
 
                     {/* Story Body Overlay */}
                     <div className="relative z-20 px-5 pb-5 space-y-3.5">

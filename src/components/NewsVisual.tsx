@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Newspaper } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Article } from '../types/news';
-import { buildImageCandidates } from '../utils/imageUtils';
+import {
+  isRemotePlaceholderImageUrl,
+  LOCAL_PLACEHOLDER_IMAGE,
+  normalizeMigratedImageUrl,
+} from '../utils/imageUtils';
+import { CUSTOM_LOGO_PATH } from './BrandLogo';
 
 interface NewsVisualProps {
   article: Pick<
@@ -14,6 +19,102 @@ interface NewsVisualProps {
   autoSlide?: boolean;
 }
 
+/**
+ * Overlay logo Harian Dialog di atas background lokal /images/placeholder.jpg.
+ * 100% aset statis lokal (/public), sehingga tidak mengirim request ke Supabase Storage.
+ */
+const PlaceholderLogoOverlay: React.FC<{ compact?: boolean }> = ({
+  compact = false,
+}) => {
+  const [logoFailed, setLogoFailed] = useState(false);
+
+  return (
+    <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-gradient-to-t from-black/45 via-black/15 to-black/25 p-3">
+      {!logoFailed ? (
+        <div
+          className={`flex items-center justify-center rounded-xl bg-white/95 shadow-lg ring-1 ring-white/40 ${
+            compact ? 'px-2.5 py-1.5 rounded-lg' : 'px-4 py-2 sm:px-5 sm:py-2.5'
+          }`}
+        >
+          <img
+            src={CUSTOM_LOGO_PATH}
+            alt="Harian Dialog"
+            loading="lazy"
+            decoding="async"
+            onError={(e) => {
+              e.currentTarget.onerror = null;
+              setLogoFailed(true);
+            }}
+            className={`w-auto object-contain select-none ${
+              compact ? 'h-6 sm:h-7 max-w-[92px]' : 'h-10 sm:h-14 max-w-[190px]'
+            }`}
+          />
+        </div>
+      ) : (
+        <span
+          className={`rounded-lg bg-[#C81E1E] font-editorial font-bold text-white shadow-lg ${
+            compact ? 'px-2.5 py-1 text-[11px]' : 'px-4 py-1.5 text-sm sm:text-base'
+          }`}
+        >
+          Harian Dialog
+        </span>
+      )}
+    </div>
+  );
+};
+
+/**
+ * Komponen gambar berita dengan fallback lokal `/images/placeholder.jpg` + logo Harian Dialog
+ * dan proteksi anti-loop `onError` (mengganti src paling banyak 1 kali per gambar).
+ */
+const SafeArticleImg: React.FC<{
+  src: string;
+  alt: string;
+  className?: string;
+  compact?: boolean;
+}> = ({ src, alt, className = '', compact = false }) => {
+  const initialSrc =
+    src && !isRemotePlaceholderImageUrl(src) ? src : LOCAL_PLACEHOLDER_IMAGE;
+  const [imgSrc, setImgSrc] = useState<string>(initialSrc);
+  const [hasFallenBack, setHasFallenBack] = useState<boolean>(
+    initialSrc === LOCAL_PLACEHOLDER_IMAGE
+  );
+
+  useEffect(() => {
+    const nextSrc =
+      src && !isRemotePlaceholderImageUrl(src) ? src : LOCAL_PLACEHOLDER_IMAGE;
+    setImgSrc(nextSrc);
+    setHasFallenBack(nextSrc === LOCAL_PLACEHOLDER_IMAGE);
+  }, [src]);
+
+  const handleError = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    // Pastikan handler onError hanya mengganti src SATU kali (cegah infinite retry loop)
+    if (hasFallenBack || imgSrc === LOCAL_PLACEHOLDER_IMAGE) {
+      e.currentTarget.onerror = null;
+      return;
+    }
+    setHasFallenBack(true);
+    setImgSrc(LOCAL_PLACEHOLDER_IMAGE);
+  };
+
+  return (
+    <>
+      <img
+        src={imgSrc}
+        alt={alt}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onError={handleError}
+        className={className}
+      />
+      {(hasFallenBack || imgSrc === LOCAL_PLACEHOLDER_IMAGE) && (
+        <PlaceholderLogoOverlay compact={compact} />
+      )}
+    </>
+  );
+};
+
 export const NewsVisual: React.FC<NewsVisualProps> = ({
   article,
   className = '',
@@ -21,42 +122,18 @@ export const NewsVisual: React.FC<NewsVisualProps> = ({
   compact = false,
   autoSlide = false,
 }) => {
-  const [attemptByUrl, setAttemptByUrl] = useState<Record<string, number>>({});
   const [activeIndex, setActiveIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
 
-  const rawSlides = useMemo(() => {
+  const slides = useMemo(() => {
     const raw = [
       ...(Array.isArray(article.imageUrls) ? article.imageUrls : []),
       ...(article.imageUrl ? [article.imageUrl] : []),
     ]
-      .map((u) => String(u).trim())
-      .filter(Boolean);
+      .map((u) => normalizeMigratedImageUrl(String(u ?? '')))
+      .filter((u) => Boolean(u) && !isRemotePlaceholderImageUrl(u));
     return Array.from(new Set(raw)).slice(0, 4);
   }, [article.imageUrl, article.imageUrls]);
-
-  useEffect(() => {
-    setAttemptByUrl({});
-  }, [article.imageUrl, article.imageUrls]);
-
-  const slides = useMemo(() => {
-    return rawSlides
-      .map((originalUrl) => {
-        const candidates = buildImageCandidates(originalUrl);
-        const attempt = attemptByUrl[originalUrl] ?? 0;
-        const resolvedSrc = candidates[attempt];
-        if (!resolvedSrc) return null;
-        return { originalUrl, resolvedSrc };
-      })
-      .filter((item): item is { originalUrl: string; resolvedSrc: string } => Boolean(item));
-  }, [rawSlides, attemptByUrl]);
-
-  const handleImageError = (originalUrl: string) => {
-    setAttemptByUrl((prev) => ({
-      ...prev,
-      [originalUrl]: (prev[originalUrl] ?? 0) + 1,
-    }));
-  };
 
   useEffect(() => {
     setActiveIndex(0);
@@ -76,17 +153,16 @@ export const NewsVisual: React.FC<NewsVisualProps> = ({
     if (!showCarousel) {
       return (
         <div
-          className={`relative overflow-hidden bg-neutral-200 dark:bg-neutral-800 ${aspectClass} ${className}`}
+          className={`relative overflow-hidden bg-[#1E293B] ${aspectClass} ${className}`}
         >
-          <img
-            src={slides[0].resolvedSrc}
+          <SafeArticleImg
+            src={slides[0]}
             alt={article.title}
-            referrerPolicy="no-referrer"
-            onError={() => handleImageError(slides[0].originalUrl)}
+            compact={compact}
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
           />
           {slides.length > 1 && (
-            <span className="absolute right-2 bottom-2 rounded-md bg-black/70 px-2 py-0.5 font-mono-tabular text-[10px] font-bold text-white backdrop-blur-xs">
+            <span className="absolute right-2 bottom-2 z-10 rounded-md bg-black/70 px-2 py-0.5 font-mono-tabular text-[10px] font-bold text-white backdrop-blur-xs">
               1/{slides.length} Foto
             </span>
           )}
@@ -98,7 +174,7 @@ export const NewsVisual: React.FC<NewsVisualProps> = ({
 
     return (
       <div
-        className={`group/carousel relative overflow-hidden bg-neutral-200 dark:bg-neutral-800 ${aspectClass} ${className}`}
+        className={`group/carousel relative overflow-hidden bg-[#1E293B] ${aspectClass} ${className}`}
         onMouseEnter={() => setIsPaused(true)}
         onMouseLeave={() => setIsPaused(false)}
       >
@@ -106,13 +182,12 @@ export const NewsVisual: React.FC<NewsVisualProps> = ({
           className="flex h-full w-full transition-transform duration-500 ease-out"
           style={{ transform: `translateX(-${safeIdx * 100}%)` }}
         >
-          {slides.map((slide, idx) => (
-            <div key={slide.originalUrl} className="h-full w-full shrink-0">
-              <img
-                src={slide.resolvedSrc}
+          {slides.map((slideUrl, idx) => (
+            <div key={slideUrl} className="relative h-full w-full shrink-0">
+              <SafeArticleImg
+                src={slideUrl}
                 alt={`${article.title} — Foto ${idx + 1}`}
-                referrerPolicy="no-referrer"
-                onError={() => handleImageError(slide.originalUrl)}
+                compact={compact}
                 className="h-full w-full object-cover"
               />
             </div>
@@ -146,9 +221,9 @@ export const NewsVisual: React.FC<NewsVisualProps> = ({
 
         {/* Dot indicators */}
         <div className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 flex items-center gap-1.5 rounded-full bg-black/45 px-2.5 py-1 backdrop-blur-xs">
-          {slides.map((slide, idx) => (
+          {slides.map((slideUrl, idx) => (
             <button
-              key={slide.originalUrl}
+              key={slideUrl}
               type="button"
               aria-label={`Lihat foto ${idx + 1}`}
               onClick={() => setActiveIndex(idx)}
@@ -162,45 +237,22 @@ export const NewsVisual: React.FC<NewsVisualProps> = ({
     );
   }
 
-  const theme = article.visualTheme || 'crimson';
-  const palette = {
-    crimson: 'from-[#8B1111] via-[#C81E1E] to-[#111827]',
-    amber: 'from-[#9A3412] via-[#EA580C] to-[#1E293B]',
-    charcoal: 'from-[#111827] via-[#1F2937] to-[#374151]',
-    slate: 'from-[#0F172A] via-[#1E293B] to-[#C81E1E]',
-  }[theme];
-
+  // Fallback statis lokal (/images/placeholder.jpg + /logo/logodialog.png) tanpa request ke Supabase Storage
   return (
     <div
-      className={`relative overflow-hidden bg-gradient-to-br ${palette} text-white flex flex-col justify-between p-4 ${aspectClass} ${className}`}
+      className={`relative overflow-hidden bg-[#1E293B] ${aspectClass} ${className}`}
     >
-      <svg
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 h-full w-full opacity-15"
-        viewBox="0 0 400 300"
-        fill="none"
-      >
-        <circle cx="340" cy="40" r="110" stroke="white" strokeWidth="1.5" />
-        <circle cx="340" cy="40" r="72" stroke="white" strokeWidth="1" strokeDasharray="4 4" />
-        <path d="M0 240 L120 185 L210 215 L310 130 L400 160" stroke="white" strokeWidth="2" />
-        <line x1="24" y1="24" x2="24" y2="276" stroke="white" strokeWidth="1" />
-      </svg>
-
-      <div className="relative z-10 flex items-center justify-between text-[11px] font-semibold tracking-wider uppercase text-white/80">
-        <span>Laporan Redaksi</span>
-        <Newspaper className="h-4 w-4 text-white/75" />
-      </div>
-
-      {!compact && (
-        <div className="relative z-10">
-          <p className="text-[11px] uppercase tracking-wider text-orange-200 font-semibold mb-1">
-            {article.category}
-          </p>
-          <p className="font-editorial text-sm sm:text-base font-semibold leading-snug line-clamp-2 text-white">
-            {article.title}
-          </p>
-        </div>
-      )}
+      <img
+        src={LOCAL_PLACEHOLDER_IMAGE}
+        alt={article.title}
+        loading="lazy"
+        decoding="async"
+        onError={(e) => {
+          e.currentTarget.onerror = null;
+        }}
+        className="absolute inset-0 h-full w-full object-cover"
+      />
+      <PlaceholderLogoOverlay compact={compact} />
     </div>
   );
 };

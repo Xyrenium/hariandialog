@@ -21,6 +21,8 @@ import {
   formatViewsLabel,
   getArticleTotalViews,
 } from '../utils/viewFormat';
+import { parseArticleBlocks } from '../utils/articleFormat';
+import { RichArticleContent } from './RichArticleContent';
 import {
   ArticleViewTracker,
   TrackedViewsResult,
@@ -72,6 +74,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
           ...fresh,
           views: Math.max(fresh.views, curr.id === fresh.id ? curr.views : 0),
           legacyViews: fresh.legacyViews ?? curr.legacyViews ?? 0,
+          imageCaption: fresh.imageCaption || curr.imageCaption,
           totalViews: Math.max(
             getArticleTotalViews(fresh),
             curr.id === fresh.id ? getArticleTotalViews(curr) : 0
@@ -195,10 +198,14 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
   const whatsappShareUrl = `https://wa.me/?text=${encodeURIComponent(`${resolvedArticle.title}\n\n${articleUrl}`)}`;
   const xShareUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(resolvedArticle.title)}&url=${encodeURIComponent(articleUrl)}`;
 
-  // Split content to inject In-Article AdSense slot safely in the middle
-  const midIndex = Math.max(1, Math.floor(resolvedArticle.content.length / 2));
-  const firstHalf = resolvedArticle.content.slice(0, midIndex);
-  const secondHalf = resolvedArticle.content.slice(midIndex);
+  // Group content into semantic blocks (headings, quotes, bullet lists, paragraphs)
+  const contentBlocks = useMemo(
+    () => parseArticleBlocks(resolvedArticle.content),
+    [resolvedArticle.content]
+  );
+  const midIndex = Math.max(1, Math.floor(contentBlocks.length / 2));
+  const firstHalfBlocks = contentBlocks.slice(0, midIndex);
+  const secondHalfBlocks = contentBlocks.slice(midIndex);
 
   return (
     <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#0B0F19] text-[#111827] dark:text-neutral-100 transition-colors">
@@ -366,9 +373,9 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
                     className="rounded-xl"
                     autoSlide
                   />
-                  {resolvedArticle.imageCaption && (
-                    <figcaption className="mt-2.5 text-xs italic text-neutral-500 dark:text-neutral-400">
-                      {resolvedArticle.imageCaption}
+                  {resolvedArticle.imageCaption?.trim() && (
+                    <figcaption className="mt-2.5 text-[13px] italic leading-relaxed text-neutral-600 dark:text-neutral-400">
+                      {resolvedArticle.imageCaption.trim()}
                     </figcaption>
                   )}
                 </figure>
@@ -399,27 +406,23 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
               </div>
 
               {/* Article Body First Half */}
-              <div className="mx-auto mt-7 max-w-2xl space-y-5 news-article-body text-neutral-800 dark:text-neutral-200">
-                {firstHalf.map((paragraph, i) => (
-                  <p
-                    key={i}
-                    className={
-                      i === 0
-                        ? 'whitespace-pre-line first-letter:float-left first-letter:mr-3 first-letter:mt-1 first-letter:font-editorial first-letter:text-5xl first-letter:font-bold first-letter:text-[#C81E1E]'
-                        : 'whitespace-pre-line'
-                    }
-                  >
-                    {paragraph}
-                  </p>
-                ))}
+              <div className="mx-auto mt-7 max-w-2xl news-article-body text-neutral-800 dark:text-neutral-200">
+                <RichArticleContent
+                  blocks={firstHalfBlocks}
+                  dropCapFirstParagraph
+                  className="space-y-5"
+                />
               </div>
 
               {/* Article Body Second Half */}
-              <div className="mx-auto max-w-2xl space-y-5 news-article-body text-neutral-800 dark:text-neutral-200">
-                {secondHalf.map((paragraph, i) => (
-                  <p key={i} className="whitespace-pre-line">{paragraph}</p>
-                ))}
-              </div>
+              {secondHalfBlocks.length > 0 && (
+                <div className="mx-auto mt-5 max-w-2xl news-article-body text-neutral-800 dark:text-neutral-200">
+                  <RichArticleContent
+                    blocks={secondHalfBlocks}
+                    className="space-y-5"
+                  />
+                </div>
+              )}
 
               {/* Tags (Opsional) + Bottom Swipe CTA */}
               <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-neutral-200 dark:border-neutral-800 pt-5">

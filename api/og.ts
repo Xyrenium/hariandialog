@@ -56,6 +56,10 @@ function stripMarkupToPlainText(raw: unknown): string {
     .replace(/&#39;|&apos;/gi, "'")
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
+    .replace(/(?:^|\n)\s*(?:#{1,3}\s+|>\s?|[-*•]\s+)/g, ' ')
+    .replace(/\*\*\*([\s\S]+?)\*\*\*/g, '$1')
+    .replace(/\*\*([\s\S]+?)\*\*/g, '$1')
+    .replace(/(?<!\w)\*([^\s*](?:[^*]*?[^\s*])?)\*(?!\w)/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
   return text;
@@ -293,7 +297,7 @@ export async function buildOgMetadata(
   const fetchRow = async (filter: string): Promise<Record<string, unknown> | null> => {
     try {
       const res = await fetch(
-        `${supabaseUrl}/rest/v1/articles?${filter}&status=eq.published&select=*&limit=1`,
+        `${supabaseUrl}/rest/v1/articles?${filter}&status=eq.published&select=id,slug,title,excerpt,category,author,thumbnail_url,image_url,image_urls,swipe_summary,published_at,created_at,content&limit=1`,
         {
           headers: {
             apikey: supabaseKey,

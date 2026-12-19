@@ -27,6 +27,7 @@ import { NEWS_CATEGORIES } from '../../data/editorialConfig';
 import { cmsService } from '../../services/cmsService';
 import { getArticleTotalViews } from '../../utils/viewFormat';
 import { NewsVisual } from '../NewsVisual';
+import { RichArticleContent } from '../RichArticleContent';
 
 interface ApprovalQueuePanelProps {
   articles: Article[];
@@ -525,10 +526,12 @@ export const ApprovalQueuePanel: React.FC<ApprovalQueuePanelProps> = ({
               <h3 className="font-editorial text-lg font-bold leading-snug text-neutral-900 dark:text-white">
                 {selected.title}
               </h3>
-              <div className="mt-3 max-h-40 overflow-y-auto space-y-2 text-xs leading-relaxed text-neutral-600 dark:text-neutral-300 pr-1">
-                {selected.content.map((para, idx) => (
-                  <p key={idx}>{para}</p>
-                ))}
+              <div className="mt-3 max-h-48 overflow-y-auto text-xs leading-relaxed text-neutral-600 dark:text-neutral-300 pr-1">
+                <RichArticleContent
+                  paragraphs={selected.content}
+                  compact
+                  className="space-y-2"
+                />
               </div>
             </div>
 

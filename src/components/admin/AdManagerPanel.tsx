@@ -48,7 +48,12 @@ const BannerListThumb: React.FC<{ src: string; alt: string }> = ({ src, alt }) =
       src={activeSrc}
       alt={alt}
       referrerPolicy="no-referrer"
-      onError={() => setAttempt((prev) => prev + 1)}
+      onError={(e) => {
+        if (attempt >= candidates.length - 1) {
+          e.currentTarget.onerror = null;
+        }
+        setAttempt((prev) => prev + 1);
+      }}
       className="block w-full h-auto max-h-20 object-contain"
     />
   );

@@ -1,3 +1,5 @@
+import { stripFormattingMarkers } from './articleFormat';
+
 const HTML_ENTITY_MAP: Record<string, string> = {
   '&amp;': '&',
   '&lt;': '<',
@@ -148,11 +150,16 @@ function stripSingleBlockToParagraphs(raw: string): string[] {
   text = decodeHtmlEntities(text);
 
   if (!hasMarkup) {
-    const splitPlain = text.includes('\n\n')
-      ? text.split(/\n{2,}/)
-      : text.split(/\r?\n+/);
-    return splitPlain
-      .map((p) => p.replace(/[ \t\r\n]+/g, ' ').trim())
+    return text
+      .replace(/\r\n/g, '\n')
+      .split(/\n{2,}/)
+      .map((block) =>
+        block
+          .split('\n')
+          .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+          .filter(Boolean)
+          .join('\n')
+      )
       .filter(Boolean);
   }
 
@@ -219,7 +226,10 @@ export function cleanMigratedHtmlToParagraphs(
 export function cleanMigratedPlainText(raw: unknown): string {
   if (typeof raw !== 'string') {
     if (Array.isArray(raw)) {
-      return raw.flatMap((item) => stripSingleBlockToParagraphs(String(item ?? '')))
+      return raw
+        .flatMap((item) => stripSingleBlockToParagraphs(String(item ?? '')))
+        .map((p) => stripFormattingMarkers(p))
+        .filter(Boolean)
         .join(' ')
         .replace(/\s+/g, ' ')
         .trim();
@@ -231,6 +241,8 @@ export function cleanMigratedPlainText(raw: unknown): string {
   if (paragraphs.length === 0) return '';
 
   return paragraphs
+    .map((p) => stripFormattingMarkers(p))
+    .filter(Boolean)
     .join(' ')
     .replace(/\s*\[\s*(?:\.{2,}|…)\s*\]\s*$/g, '...')
     .replace(/\s+/g, ' ')

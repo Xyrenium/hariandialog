@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bold,
   Italic,
@@ -21,6 +21,8 @@ import {
   Calendar,
   RotateCcw,
   Loader2,
+  Eye,
+  PenLine,
 } from 'lucide-react';
 import { Article, ArticleStatus, NewsCategory, UserRole } from '../../types/news';
 import { NEWS_CATEGORIES } from '../../data/editorialConfig';
@@ -30,6 +32,11 @@ import {
   extractGoogleDriveFileId,
   normalizeMigratedImageUrl,
 } from '../../utils/imageUtils';
+import {
+  serializeEditorBodyToContent,
+  stripFormattingMarkers,
+} from '../../utils/articleFormat';
+import { RichArticleContent } from '../RichArticleContent';
 
 const ThumbnailPreviewImg: React.FC<{ src: string; alt: string }> = ({ src, alt }) => {
   const [attempt, setAttempt] = useState(0);
@@ -50,7 +57,12 @@ const ThumbnailPreviewImg: React.FC<{ src: string; alt: string }> = ({ src, alt 
       src={activeSrc}
       alt={alt}
       referrerPolicy="no-referrer"
-      onError={() => setAttempt((prev) => prev + 1)}
+      onError={(e) => {
+        if (attempt >= candidates.length - 1) {
+          e.currentTarget.onerror = null;
+        }
+        setAttempt((prev) => prev + 1);
+      }}
       className="h-full w-full object-cover"
     />
   );
@@ -135,6 +147,8 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
   const [previousBodyBeforeRewrite, setPreviousBodyBeforeRewrite] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+  const [editorMode, setEditorMode] = useState<'write' | 'preview'>('write');
+  const bodyTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const resetForm = () => {
     setTitle('');
@@ -153,6 +167,7 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
     setSubmitError(null);
     setRewriteError(null);
     setPreviousBodyBeforeRewrite(null);
+    setEditorMode('write');
   };
 
   useEffect(() => {
@@ -197,6 +212,7 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
       setSubmitError(null);
       setRewriteError(null);
       setPreviousBodyBeforeRewrite(null);
+      setEditorMode('write');
     } else {
       resetForm();
     }
@@ -316,8 +332,177 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
     });
   };
 
-  const applyFormatSnippet = (snippet: string) => {
-    setBody((prev) => (prev ? `${prev}\n\n${snippet}` : snippet));
+  const updateBodyWithSelection = (
+    nextBody: string,
+    selStart: number,
+    selEnd: number
+  ) => {
+    setBody(nextBody);
+    setFormErrors((prev) => ({ ...prev, body: '' }));
+    if (rewriteError) setRewriteError(null);
+    requestAnimationFrame(() => {
+      const el = bodyTextareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(selStart, selEnd);
+    });
+  };
+
+  const applyInlineFormat = (marker: '**' | '*', placeholder: string) => {
+    if (editorMode === 'preview') {
+      setEditorMode('write');
+    }
+    const el = bodyTextareaRef.current;
+    const markerLen = marker.length;
+
+    if (!el) {
+      const snippet = `${marker}${placeholder}${marker}`;
+      const next = body ? `${body} ${snippet}` : snippet;
+      const start = next.length - snippet.length + markerLen;
+      updateBodyWithSelection(next, start, start + placeholder.length);
+      return;
+    }
+
+    const start = el.selectionStart ?? body.length;
+    const end = el.selectionEnd ?? body.length;
+    const selected = body.slice(start, end);
+
+    if (selected.length > 0) {
+      // Unwrap jika seleksi itu sendiri sudah dibungkus marker (contoh: **teks**)
+      if (
+        selected.startsWith(marker) &&
+        selected.endsWith(marker) &&
+        selected.length > markerLen * 2
+      ) {
+        const unwrapped = selected.slice(markerLen, -markerLen);
+        const next = `${body.slice(0, start)}${unwrapped}${body.slice(end)}`;
+        updateBodyWithSelection(next, start, start + unwrapped.length);
+        return;
+      }
+
+      // Unwrap jika karakter tepat di luar seleksi sudah menggunakan marker yang sama
+      const before = body.slice(Math.max(0, start - markerLen), start);
+      const after = body.slice(end, end + markerLen);
+      const isSingleStarWrappedInBold =
+        marker === '*' &&
+        body.slice(Math.max(0, start - 2), start) === '**' &&
+        body.slice(end, end + 2) === '**' &&
+        !(
+          body.slice(Math.max(0, start - 3), start) === '***' &&
+          body.slice(end, end + 3) === '***'
+        );
+
+      if (before === marker && after === marker && !isSingleStarWrappedInBold) {
+        const next = `${body.slice(0, start - markerLen)}${selected}${body.slice(
+          end + markerLen
+        )}`;
+        updateBodyWithSelection(
+          next,
+          start - markerLen,
+          start - markerLen + selected.length
+        );
+        return;
+      }
+
+      const wrapped = `${marker}${selected}${marker}`;
+      const next = `${body.slice(0, start)}${wrapped}${body.slice(end)}`;
+      updateBodyWithSelection(
+        next,
+        start + markerLen,
+        start + markerLen + selected.length
+      );
+      return;
+    }
+
+    const snippet = `${marker}${placeholder}${marker}`;
+    const next = `${body.slice(0, start)}${snippet}${body.slice(end)}`;
+    updateBodyWithSelection(
+      next,
+      start + markerLen,
+      start + markerLen + placeholder.length
+    );
+  };
+
+  const applyLinePrefixFormat = (
+    prefix: '## ' | '> ' | '- ',
+    placeholder: string,
+    mode: 'heading' | 'quote' | 'list'
+  ) => {
+    if (editorMode === 'preview') {
+      setEditorMode('write');
+    }
+    const el = bodyTextareaRef.current;
+    const isSameFormat = (line: string) => {
+      if (mode === 'heading') return /^#{1,3}\s+/.test(line);
+      if (mode === 'quote') return /^>\s?/.test(line);
+      return /^(?:[-*•]\s+)/.test(line);
+    };
+    const stripSameFormat = (line: string) => {
+      if (mode === 'heading') return line.replace(/^#{1,3}\s+/, '');
+      if (mode === 'quote') return line.replace(/^>\s?/, '');
+      return line.replace(/^(?:[-*•]\s+)/, '');
+    };
+    const stripOtherBlockFormat = (line: string) =>
+      line
+        .replace(/^#{1,3}\s+/, '')
+        .replace(/^>\s?/, '')
+        .replace(/^(?:[-*•]\s+)/, '');
+
+    if (!el) {
+      const snippet = `${prefix}${placeholder}`;
+      const next = body ? `${body}\n\n${snippet}` : snippet;
+      const start = next.length - placeholder.length;
+      updateBodyWithSelection(next, start, start + placeholder.length);
+      return;
+    }
+
+    const rawStart = el.selectionStart ?? body.length;
+    const rawEnd = el.selectionEnd ?? body.length;
+    const lineStart = body.lastIndexOf('\n', Math.max(0, rawStart - 1)) + 1;
+    const nextBreakIdx = body.indexOf('\n', rawEnd);
+    const lineEnd = nextBreakIdx === -1 ? body.length : nextBreakIdx;
+    const selectedBlock = body.slice(lineStart, lineEnd);
+
+    // Jika baris kosong, sisipkan placeholder dan langsung sorot agar mudah ditimpa
+    if (!selectedBlock.trim()) {
+      const snippet = `${prefix}${placeholder}`;
+      const next = `${body.slice(0, lineStart)}${snippet}${body.slice(lineEnd)}`;
+      const selStart = lineStart + prefix.length;
+      updateBodyWithSelection(next, selStart, selStart + placeholder.length);
+      return;
+    }
+
+    const lines = selectedBlock.split('\n');
+    const nonEmptyLines = lines.filter((l) => l.trim().length > 0);
+    const allAlreadyFormatted =
+      nonEmptyLines.length > 0 && nonEmptyLines.every((l) => isSameFormat(l.trimStart()));
+
+    const transformed = lines
+      .map((line) => {
+        if (!line.trim()) return line;
+        const trimmed = line.trimStart();
+        if (allAlreadyFormatted) {
+          return stripSameFormat(trimmed);
+        }
+        return `${prefix}${stripOtherBlockFormat(trimmed)}`;
+      })
+      .join('\n');
+
+    const next = `${body.slice(0, lineStart)}${transformed}${body.slice(lineEnd)}`;
+    updateBodyWithSelection(next, lineStart, lineStart + transformed.length);
+  };
+
+  const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.metaKey || e.ctrlKey) {
+      const key = e.key.toLowerCase();
+      if (key === 'b') {
+        e.preventDefault();
+        applyInlineFormat('**', 'teks tebal');
+      } else if (key === 'i') {
+        e.preventDefault();
+        applyInlineFormat('*', 'teks miring');
+      }
+    }
   };
 
   const handleRewriteBody = async () => {
@@ -377,7 +562,7 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
   };
 
   const autoGenerateSwipeSummary = () => {
-    const cleaned = body.replace(/\n+/g, ' ').trim();
+    const cleaned = stripFormattingMarkers(body).replace(/\n+/g, ' ').trim();
     if (!cleaned && !title.trim()) {
       setFormErrors((prev) => ({
         ...prev,
@@ -452,12 +637,12 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
       .filter(Boolean)
       .map((t) => (t.startsWith('#') ? t : `#${t}`));
 
-    const paragraphs = body
-      .split(/\n{2,}|\n/)
-      .map((p) => p.trim())
+    const paragraphs = serializeEditorBodyToContent(body);
+    const plainParagraphs = paragraphs
+      .map((p) => stripFormattingMarkers(p))
       .filter(Boolean);
 
-    const wordsCount = body.trim().split(/\s+/).length;
+    const wordsCount = stripFormattingMarkers(body).trim().split(/\s+/).filter(Boolean).length;
     const readMinutes = Math.max(1, Math.ceil(wordsCount / 180));
 
     const imageFilesPayload = finalThumbnails.map((item) => item.file ?? null);
@@ -506,8 +691,8 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
           excerpt: swipeSummary.trim().slice(0, 200),
           swipePoints: [
             swipeSummary.trim().slice(0, 120),
-            ...(paragraphs[0] ? [paragraphs[0].slice(0, 120)] : []),
-            ...(paragraphs[1] ? [paragraphs[1].slice(0, 120)] : []),
+            ...(plainParagraphs[0] ? [plainParagraphs[0].slice(0, 120)] : []),
+            ...(plainParagraphs[1] ? [plainParagraphs[1].slice(0, 120)] : []),
           ],
           swipeSummary: swipeSummary.trim().slice(0, 280),
           swipeActive: true,
@@ -955,62 +1140,131 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
                 <span className="mx-0.5 h-4 w-px bg-neutral-300 dark:bg-neutral-700" aria-hidden="true" />
                 <button
                   type="button"
-                  title="Sisipkan penekanan"
-                  onClick={() => applyFormatSnippet('Poin utama: ')}
-                  className="rounded p-1.5 text-neutral-600 dark:text-neutral-300 hover:bg-white dark:hover:bg-neutral-700 cursor-pointer"
+                  title="Tebal (Bold) — Ctrl+B"
+                  aria-label="Tebal (Bold)"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => applyInlineFormat('**', 'teks tebal')}
+                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-bold text-neutral-700 dark:text-neutral-200 hover:bg-white dark:hover:bg-neutral-700 transition-colors cursor-pointer"
                 >
                   <Bold className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
-                  title="Sisipkan keterangan"
-                  onClick={() => applyFormatSnippet('Keterangan tambahan: ')}
-                  className="rounded p-1.5 text-neutral-600 dark:text-neutral-300 hover:bg-white dark:hover:bg-neutral-700 cursor-pointer"
+                  title="Miring (Italic) — Ctrl+I"
+                  aria-label="Miring (Italic)"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => applyInlineFormat('*', 'teks miring')}
+                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-bold text-neutral-700 dark:text-neutral-200 hover:bg-white dark:hover:bg-neutral-700 transition-colors cursor-pointer"
                 >
                   <Italic className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
-                  title="Sisipkan subjudul"
-                  onClick={() => applyFormatSnippet('Subjudul Bagian: ')}
-                  className="rounded p-1.5 text-neutral-600 dark:text-neutral-300 hover:bg-white dark:hover:bg-neutral-700 cursor-pointer"
+                  title="Subjudul (H2)"
+                  aria-label="Subjudul (H2)"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => applyLinePrefixFormat('## ', 'Subjudul Bagian', 'heading')}
+                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-bold text-neutral-700 dark:text-neutral-200 hover:bg-white dark:hover:bg-neutral-700 transition-colors cursor-pointer"
                 >
                   <Heading2 className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
-                  title="Sisipkan kutipan"
-                  onClick={() => applyFormatSnippet('"Kutipan narasumber."')}
-                  className="rounded p-1.5 text-neutral-600 dark:text-neutral-300 hover:bg-white dark:hover:bg-neutral-700 cursor-pointer"
+                  title="Kutipan (Quote)"
+                  aria-label="Kutipan (Quote)"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => applyLinePrefixFormat('> ', 'Kutipan narasumber.', 'quote')}
+                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-bold text-neutral-700 dark:text-neutral-200 hover:bg-white dark:hover:bg-neutral-700 transition-colors cursor-pointer"
                 >
                   <Quote className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
-                  title="Sisipkan poin"
-                  onClick={() => applyFormatSnippet('- Poin data: ')}
-                  className="rounded p-1.5 text-neutral-600 dark:text-neutral-300 hover:bg-white dark:hover:bg-neutral-700 cursor-pointer"
+                  title="Daftar Poin (Bullet List)"
+                  aria-label="Daftar Poin"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => applyLinePrefixFormat('- ', 'Poin utama', 'list')}
+                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-bold text-neutral-700 dark:text-neutral-200 hover:bg-white dark:hover:bg-neutral-700 transition-colors cursor-pointer"
                 >
                   <List className="h-3.5 w-3.5" />
                 </button>
+                <span className="mx-0.5 h-4 w-px bg-neutral-300 dark:bg-neutral-700" aria-hidden="true" />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditorMode((prev) => (prev === 'write' ? 'preview' : 'write'))
+                  }
+                  title={
+                    editorMode === 'preview'
+                      ? 'Kembali ke mode tulis'
+                      : 'Lihat pratinjau hasil format berita'
+                  }
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                    editorMode === 'preview'
+                      ? 'bg-[#C81E1E] text-white'
+                      : 'border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-700'
+                  }`}
+                >
+                  {editorMode === 'preview' ? (
+                    <>
+                      <PenLine className="h-3 w-3" />
+                      <span>Tulis</span>
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="h-3 w-3" />
+                      <span>Pratinjau</span>
+                    </>
+                  )}
+                </button>
               </div>
             </div>
-            <textarea
-              rows={8}
-              value={body}
-              disabled={isRewriting}
-              onChange={(e) => {
-                setBody(e.target.value);
-                setFormErrors((prev) => ({ ...prev, body: '' }));
-                if (rewriteError) setRewriteError(null);
-              }}
-              placeholder="Tulis atau tempel naskah berita di sini. Klik 'Tulis Ulang' untuk memparafrase otomatis..."
-              className={`w-full rounded-b-lg border bg-neutral-50 dark:bg-neutral-900 p-3.5 text-sm leading-relaxed text-neutral-900 dark:text-white focus:outline-none disabled:opacity-70 ${
-                formErrors.body
-                  ? 'border-rose-500'
-                  : 'border-neutral-200 dark:border-neutral-700 focus:border-[#C81E1E]'
-              }`}
-            />
+            {editorMode === 'write' ? (
+              <textarea
+                ref={bodyTextareaRef}
+                rows={10}
+                value={body}
+                disabled={isRewriting}
+                onKeyDown={handleEditorKeyDown}
+                onChange={(e) => {
+                  setBody(e.target.value);
+                  setFormErrors((prev) => ({ ...prev, body: '' }));
+                  if (rewriteError) setRewriteError(null);
+                }}
+                placeholder="Tulis atau tempel naskah berita di sini. Sorot teks lalu klik Bold / Italic, atau klik H2 / Quote / Poin untuk memformat baris..."
+                className={`w-full rounded-b-lg border bg-neutral-50 dark:bg-neutral-900 p-3.5 text-sm leading-relaxed text-neutral-900 dark:text-white focus:outline-none disabled:opacity-70 ${
+                  formErrors.body
+                    ? 'border-rose-500'
+                    : 'border-neutral-200 dark:border-neutral-700 focus:border-[#C81E1E]'
+                }`}
+              />
+            ) : (
+              <div
+                className={`min-h-[248px] w-full rounded-b-lg border bg-white dark:bg-neutral-900 p-4 text-sm leading-relaxed text-neutral-800 dark:text-neutral-200 ${
+                  formErrors.body
+                    ? 'border-rose-500'
+                    : 'border-neutral-200 dark:border-neutral-700'
+                }`}
+              >
+                {body.trim() ? (
+                  <RichArticleContent
+                    paragraphs={serializeEditorBodyToContent(body)}
+                    className="space-y-4"
+                  />
+                ) : (
+                  <p className="text-xs italic text-neutral-400">
+                    Belum ada teks untuk dipratinjau. Klik tombol &quot;Tulis&quot; untuk mulai menulis naskah.
+                  </p>
+                )}
+              </div>
+            )}
+            <p className="mt-1.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+              Format cepat: <code className="rounded bg-neutral-200/70 dark:bg-neutral-800 px-1 font-mono text-[10px]">**tebal**</code> ·{' '}
+              <code className="rounded bg-neutral-200/70 dark:bg-neutral-800 px-1 font-mono text-[10px]">*miring*</code> ·{' '}
+              <code className="rounded bg-neutral-200/70 dark:bg-neutral-800 px-1 font-mono text-[10px]">## H2</code> ·{' '}
+              <code className="rounded bg-neutral-200/70 dark:bg-neutral-800 px-1 font-mono text-[10px]">&gt; kutipan</code> ·{' '}
+              <code className="rounded bg-neutral-200/70 dark:bg-neutral-800 px-1 font-mono text-[10px]">- poin</code>
+            </p>
             {rewriteError && (
               <div
                 role="alert"

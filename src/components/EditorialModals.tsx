@@ -4,6 +4,7 @@ import { Article } from '../types/news';
 import { formatCardCredit, formatIndonesianDate } from '../data/editorialConfig';
 import { BrandLogo } from './BrandLogo';
 import { NewsVisual } from './NewsVisual';
+import { RichArticleContent } from './RichArticleContent';
 
 export type InfoModalType = 'kontak' | 'pedoman' | 'redaksi' | 'live' | null;
 
@@ -80,12 +81,14 @@ export const ArticleReaderModal: React.FC<ArticleReaderModalProps> = ({
               <span>{article.authorRole}</span>
             </div>
 
-            <div className="mt-5">
+            <figure className="mt-5">
               <NewsVisual article={article} aspectClass="aspect-[16/9]" className="rounded-lg" />
-              <p className="mt-2 text-xs italic text-neutral-500 dark:text-neutral-400">
-                {article.imageCaption}
-              </p>
-            </div>
+              {article.imageCaption?.trim() && (
+                <figcaption className="mt-2 text-[13px] italic leading-relaxed text-neutral-600 dark:text-neutral-400">
+                  {article.imageCaption.trim()}
+                </figcaption>
+              )}
+            </figure>
 
             <div className="mt-6 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/60 p-4">
               <p className="text-xs font-bold uppercase tracking-wider text-[#C81E1E] dark:text-orange-400 mb-2">
@@ -101,19 +104,12 @@ export const ArticleReaderModal: React.FC<ArticleReaderModalProps> = ({
               </ul>
             </div>
 
-            <div className="mt-6 space-y-4 text-[15px] leading-[1.75] text-neutral-800 dark:text-neutral-200">
-              {article.content.map((paragraph, i) => (
-                <p
-                  key={i}
-                  className={
-                    i === 0
-                      ? 'first-letter:float-left first-letter:mr-3 first-letter:mt-1 first-letter:font-editorial first-letter:text-5xl first-letter:font-bold first-letter:text-[#C81E1E]'
-                      : ''
-                  }
-                >
-                  {paragraph}
-                </p>
-              ))}
+            <div className="mt-6 text-[15px] leading-[1.75] text-neutral-800 dark:text-neutral-200">
+              <RichArticleContent
+                paragraphs={article.content}
+                dropCapFirstParagraph
+                className="space-y-4"
+              />
             </div>
 
             <div className="mt-8 border-t border-neutral-200 dark:border-neutral-800 pt-4 flex flex-wrap items-center gap-3 text-xs text-neutral-500 dark:text-neutral-400">

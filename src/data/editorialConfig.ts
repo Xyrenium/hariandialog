@@ -7,6 +7,7 @@ export const NEWS_CATEGORIES: NewsCategory[] = [
   'EKONOMI',
   'IBUKOTA',
   'KESRA',
+  'PENDIDIKAN',
   'OLAHRAGA',
   'SERBA SERBI',
 ];
@@ -101,10 +102,17 @@ export function normalizeCategory(value: unknown): NewsCategory {
       return 'IBUKOTA';
     }
     if (
+      cleaned.includes('PENDIDIKAN') ||
+      cleaned.includes('SEKOLAH') ||
+      cleaned.includes('KAMPUS') ||
+      cleaned.includes('UNIVERSITAS')
+    ) {
+      return 'PENDIDIKAN';
+    }
+    if (
       cleaned.includes('KESRA') ||
       cleaned.includes('KESEJAHTERAAN') ||
       cleaned.includes('KESEHATAN') ||
-      cleaned.includes('PENDIDIKAN') ||
       cleaned.includes('SOSIAL')
     ) {
       return 'KESRA';
@@ -150,7 +158,9 @@ export const CATEGORY_OR_FILTERS: Record<NewsCategory, string> = {
   IBUKOTA:
     'category.ilike.%ibukota%,category.ilike.%ibu kota%,category.ilike.%ibu-kota%,category.ilike.%jakarta%,category.ilike.%metro%',
   KESRA:
-    'category.ilike.%kesra%,category.ilike.%kesejahteraan%,category.ilike.%kesehatan%,category.ilike.%pendidikan%,category.ilike.%sosial%',
+    'category.ilike.%kesra%,category.ilike.%kesejahteraan%,category.ilike.%kesehatan%,category.ilike.%sosial%',
+  PENDIDIKAN:
+    'category.ilike.%pendidikan%,category.ilike.%sekolah%,category.ilike.%kampus%,category.ilike.%universitas%',
   OLAHRAGA:
     'category.ilike.%olahraga%,category.ilike.%sport%,category.ilike.%sepak%bola%',
   'SERBA SERBI':
