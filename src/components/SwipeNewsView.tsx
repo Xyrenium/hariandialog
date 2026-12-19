@@ -27,7 +27,10 @@ import {
   sortArticlesByNewest,
 } from '../services/cmsService';
 import { getActiveBannersByPosition } from '../utils/sponsorUtils';
-import { buildSmartSwipePoints } from '../utils/swipeSummary';
+import {
+  buildSmartSwipePoints,
+  needsFullContentForSummary,
+} from '../utils/swipeSummary';
 import {
   isRemotePlaceholderImageUrl,
   LOCAL_PLACEHOLDER_IMAGE,
@@ -210,13 +213,42 @@ export const SwipeNewsView: React.FC<SwipeNewsViewProps> = ({
   };
 
   const currentSlide = slides[currentIndex] || slides[0];
+  const fullArticleCacheRef = useRef<Map<string, Article>>(new Map());
+  const [hydratedArticles, setHydratedArticles] = useState<Record<string, Article>>({});
+
+  useEffect(() => {
+    if (!currentSlide || currentSlide.type !== 'news') return;
+    const baseArt = currentSlide.article;
+    if (fullArticleCacheRef.current.has(baseArt.id)) return;
+    if (!needsFullContentForSummary(baseArt)) return;
+
+    let cancelled = false;
+    cmsService
+      .fetchArticleBySlug(baseArt.slug)
+      .then((fresh) => {
+        if (!fresh || cancelled) return;
+        fullArticleCacheRef.current.set(baseArt.id, fresh);
+        setHydratedArticles((prev) =>
+          prev[baseArt.id] ? prev : { ...prev, [baseArt.id]: fresh }
+        );
+      })
+      .catch(() => {
+        // Diam-diam pertahankan ringkasan lokal bila gagal memuat detail
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentSlide]);
+
+  const activeNewsArticle =
+    currentSlide?.type === 'news'
+      ? hydratedArticles[currentSlide.article.id] || currentSlide.article
+      : null;
 
   const smartPoints = useMemo(
-    () =>
-      currentSlide?.type === 'news'
-        ? buildSmartSwipePoints(currentSlide.article)
-        : [],
-    [currentSlide]
+    () => (activeNewsArticle ? buildSmartSwipePoints(activeNewsArticle) : []),
+    [activeNewsArticle]
   );
 
   const goNext = () => {

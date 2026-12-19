@@ -153,13 +153,13 @@ export const NewsVisual: React.FC<NewsVisualProps> = ({
     if (!showCarousel) {
       return (
         <div
-          className={`relative overflow-hidden bg-[#1E293B] ${aspectClass} ${className}`}
+          className={`relative w-full overflow-hidden bg-[#1E293B] ${aspectClass} ${className}`}
         >
           <SafeArticleImg
             src={slides[0]}
             alt={article.title}
             compact={compact}
-            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
           />
           {slides.length > 1 && (
             <span className="absolute right-2 bottom-2 z-10 rounded-md bg-black/70 px-2 py-0.5 font-mono-tabular text-[10px] font-bold text-white backdrop-blur-xs">
@@ -174,7 +174,7 @@ export const NewsVisual: React.FC<NewsVisualProps> = ({
 
     return (
       <div
-        className={`group/carousel relative overflow-hidden bg-[#1E293B] ${aspectClass} ${className}`}
+        className={`group/carousel relative w-full overflow-hidden bg-[#1E293B] ${aspectClass} ${className}`}
         onMouseEnter={() => setIsPaused(true)}
         onMouseLeave={() => setIsPaused(false)}
       >
@@ -188,7 +188,7 @@ export const NewsVisual: React.FC<NewsVisualProps> = ({
                 src={slideUrl}
                 alt={`${article.title} — Foto ${idx + 1}`}
                 compact={compact}
-                className="h-full w-full object-cover"
+                className="absolute inset-0 h-full w-full object-cover"
               />
             </div>
           ))}

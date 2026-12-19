@@ -36,6 +36,11 @@ import {
   serializeEditorBodyToContent,
   stripFormattingMarkers,
 } from '../../utils/articleFormat';
+import {
+  buildSmartSummary,
+  buildSmartSwipePoints,
+  cleanArticlePlainText,
+} from '../../utils/swipeSummary';
 import { RichArticleContent } from '../RichArticleContent';
 
 const ThumbnailPreviewImg: React.FC<{ src: string; alt: string }> = ({ src, alt }) => {
@@ -562,18 +567,31 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
   };
 
   const autoGenerateSwipeSummary = () => {
-    const cleaned = stripFormattingMarkers(body).replace(/\n+/g, ' ').trim();
-    if (!cleaned && !title.trim()) {
+    const paragraphs = serializeEditorBodyToContent(body);
+    if (paragraphs.length === 0 && !title.trim() && !subtitle.trim()) {
       setFormErrors((prev) => ({
         ...prev,
         swipeSummary: 'Isi judul atau naskah berita terlebih dahulu untuk merangkum otomatis.',
       }));
       return;
     }
-    const sentences = cleaned.split(/(?<=[.!?])\s+/).slice(0, 2).join(' ');
-    const base = sentences || title.trim();
-    const trimmed = base.length > 275 ? `${base.slice(0, 272)}...` : base;
-    setSwipeSummary(trimmed);
+    const smartSummary = buildSmartSummary(
+      {
+        title,
+        subtitle,
+        content: paragraphs,
+      },
+      280
+    );
+    if (!smartSummary) {
+      setFormErrors((prev) => ({
+        ...prev,
+        swipeSummary:
+          'Belum ditemukan kalimat utuh yang cukup ringkas. Silakan tulis ringkasan secara manual (maks. 280 karakter).',
+      }));
+      return;
+    }
+    setSwipeSummary(smartSummary);
     setFormErrors((prev) => ({ ...prev, swipeSummary: '' }));
   };
 
@@ -688,13 +706,52 @@ export const ArticleEditorPanel: React.FC<ArticleEditorPanelProps> = ({
           imageUrls: existingImageUrlsPayload,
           imageCaption: imageCaption.trim(),
           visualTheme: 'crimson',
-          excerpt: swipeSummary.trim().slice(0, 200),
-          swipePoints: [
-            swipeSummary.trim().slice(0, 120),
-            ...(plainParagraphs[0] ? [plainParagraphs[0].slice(0, 120)] : []),
-            ...(plainParagraphs[1] ? [plainParagraphs[1].slice(0, 120)] : []),
-          ],
-          swipeSummary: swipeSummary.trim().slice(0, 280),
+          excerpt:
+            buildSmartSummary(
+              {
+                title,
+                subtitle,
+                content: plainParagraphs,
+                fallbackText: swipeSummary,
+              },
+              200
+            ) || cleanArticlePlainText(swipeSummary),
+          swipePoints: buildSmartSwipePoints({
+            ...(editingArticle || ({} as Article)),
+            id: editingArticle?.id || 'draft',
+            slug: editingArticle?.slug || 'draft',
+            title: title.trim(),
+            subtitle: subtitle.trim() || undefined,
+            category,
+            status: targetStatus,
+            author: author.trim(),
+            authorRole:
+              userRole === 'wartawan'
+                ? 'Wartawan'
+                : userRole === 'redaktur'
+                ? 'Redaktur / Editor'
+                : 'Pemimpin Redaksi',
+            publishedAt: formattedPublishDate,
+            updatedAt: new Date().toISOString(),
+            readTime: `${readMinutes} mnt baca`,
+            views: editingArticle?.views || 0,
+            imageUrl: primaryPreview,
+            imageCaption: imageCaption.trim(),
+            excerpt: '',
+            swipePoints: [],
+            swipeSummary: cleanArticlePlainText(swipeSummary),
+            swipeOrder: editingArticle?.swipeOrder || 99,
+            swipeActive: true,
+            content: plainParagraphs,
+            tags,
+            checklist: {
+              fiveWOneH: paragraphs.length >= 1,
+              photoCleared: finalThumbnails.length > 0,
+              swipeLengthOk: swipeSummary.length > 0 && swipeSummary.length <= 280,
+              seoTagsReady: true,
+            },
+          }),
+          swipeSummary: cleanArticlePlainText(swipeSummary) || swipeSummary.trim(),
           swipeActive: true,
           content: paragraphs,
           tags,

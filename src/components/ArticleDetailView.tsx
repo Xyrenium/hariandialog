@@ -22,6 +22,7 @@ import {
   getArticleTotalViews,
 } from '../utils/viewFormat';
 import { parseArticleBlocks } from '../utils/articleFormat';
+import { buildSmartSwipePoints } from '../utils/swipeSummary';
 import { RichArticleContent } from './RichArticleContent';
 import {
   ArticleViewTracker,
@@ -206,6 +207,11 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
   const midIndex = Math.max(1, Math.floor(contentBlocks.length / 2));
   const firstHalfBlocks = contentBlocks.slice(0, midIndex);
   const secondHalfBlocks = contentBlocks.slice(midIndex);
+
+  const smartSwipePoints = useMemo(
+    () => buildSmartSwipePoints(resolvedArticle),
+    [resolvedArticle]
+  );
 
   return (
     <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#0B0F19] text-[#111827] dark:text-neutral-100 transition-colors">
@@ -396,7 +402,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
                   </button>
                 </div>
                 <ul className="space-y-1.5 news-article-lead text-neutral-700 dark:text-neutral-300">
-                  {resolvedArticle.swipePoints.map((pt, idx) => (
+                  {smartSwipePoints.map((pt, idx) => (
                     <li key={idx} className="flex items-start gap-2">
                       <Check className="mt-1 h-4 w-4 shrink-0 text-[#F97316]" />
                       <span>{pt}</span>

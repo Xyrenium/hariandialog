@@ -5,6 +5,7 @@ import { formatCardCredit, formatIndonesianDate } from '../data/editorialConfig'
 import { BrandLogo } from './BrandLogo';
 import { NewsVisual } from './NewsVisual';
 import { RichArticleContent } from './RichArticleContent';
+import { buildSmartSwipePoints } from '../utils/swipeSummary';
 
 export type InfoModalType = 'kontak' | 'pedoman' | 'redaksi' | 'live' | null;
 
@@ -95,7 +96,7 @@ export const ArticleReaderModal: React.FC<ArticleReaderModalProps> = ({
                 Intisari Berita
               </p>
               <ul className="space-y-1.5 text-sm text-neutral-700 dark:text-neutral-300">
-                {article.swipePoints.map((pt, idx) => (
+                {buildSmartSwipePoints(article).map((pt, idx) => (
                   <li key={idx} className="flex items-start gap-2">
                     <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#F97316]" />
                     <span>{pt}</span>

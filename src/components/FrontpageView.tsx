@@ -1071,19 +1071,19 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                       return (
                         <article
                           key={art.id}
-                          className="group md:col-span-2 grid grid-cols-1 md:grid-cols-12 overflow-hidden rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] transition-shadow hover:shadow-md"
+                          className="group md:col-span-2 grid grid-cols-1 md:grid-cols-12 items-stretch overflow-hidden rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] transition-shadow hover:shadow-md min-w-0"
                         >
                           <div
                             onClick={() => onSelectArticle(art)}
-                            className="md:col-span-6 cursor-pointer"
+                            className="relative md:col-span-6 min-w-0 min-h-0 overflow-hidden bg-[#1E293B] cursor-pointer"
                           >
                             <NewsVisual
                               article={art}
-                              aspectClass="aspect-[16/10] md:h-full"
+                              aspectClass="aspect-[16/10] md:aspect-auto md:h-full md:min-h-[250px]"
                             />
                           </div>
-                          <div className="md:col-span-6 flex flex-col justify-between p-5">
-                            <div>
+                          <div className="relative z-10 md:col-span-6 min-w-0 flex flex-col justify-between bg-white dark:bg-[#111827] p-5">
+                            <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
                                 <span className="font-bold uppercase tracking-wider text-[#C81E1E] dark:text-orange-400">
                                   {art.category}
@@ -1098,11 +1098,11 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                               </div>
                               <h3
                                 onClick={() => onSelectArticle(art)}
-                                className="mt-2 font-editorial text-xl font-bold leading-snug text-neutral-900 dark:text-white group-hover:text-[#C81E1E] dark:group-hover:text-orange-400 transition-colors cursor-pointer [text-wrap:balance]"
+                                className="mt-2 font-editorial text-xl font-bold leading-snug text-neutral-900 dark:text-white group-hover:text-[#C81E1E] dark:group-hover:text-orange-400 transition-colors cursor-pointer [text-wrap:balance] break-words"
                               >
                                 {art.title}
                               </h3>
-                              <p className="mt-2.5 news-excerpt-text text-neutral-600 dark:text-neutral-400 line-clamp-3">
+                              <p className="mt-2.5 news-excerpt-text text-neutral-600 dark:text-neutral-400 line-clamp-3 break-words">
                                 {art.excerpt}
                               </p>
                             </div>
@@ -1127,19 +1127,19 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                     return (
                       <article
                         key={art.id}
-                        className="group flex flex-col justify-between overflow-hidden rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] transition-shadow hover:shadow-md"
+                        className="group flex flex-col justify-between overflow-hidden rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#111827] transition-shadow hover:shadow-md min-w-0"
                       >
-                        <div>
+                        <div className="min-w-0">
                           <div
                             onClick={() => onSelectArticle(art)}
-                            className="cursor-pointer"
+                            className="relative w-full overflow-hidden bg-[#1E293B] cursor-pointer"
                           >
                             <NewsVisual
                               article={art}
                               aspectClass="aspect-[16/10]"
                             />
                           </div>
-                          <div className="p-4 sm:p-5">
+                          <div className="relative z-10 min-w-0 bg-white dark:bg-[#111827] p-4 sm:p-5">
                             <div className="flex flex-wrap items-center gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
                               <span className="font-bold uppercase tracking-wider text-[#C81E1E] dark:text-orange-400">
                                 {art.category}
@@ -1154,17 +1154,17 @@ export const FrontpageView: React.FC<FrontpageViewProps> = ({
                             </div>
                             <h3
                               onClick={() => onSelectArticle(art)}
-                              className="mt-2 font-editorial text-lg font-bold leading-snug text-neutral-900 dark:text-white group-hover:text-[#C81E1E] dark:group-hover:text-orange-400 transition-colors cursor-pointer [text-wrap:balance]"
+                              className="mt-2 font-editorial text-lg font-bold leading-snug text-neutral-900 dark:text-white group-hover:text-[#C81E1E] dark:group-hover:text-orange-400 transition-colors cursor-pointer [text-wrap:balance] break-words"
                             >
                               {art.title}
                             </h3>
-                            <p className="mt-2 news-excerpt-text text-neutral-600 dark:text-neutral-400 line-clamp-2">
+                            <p className="mt-2 news-excerpt-text text-neutral-600 dark:text-neutral-400 line-clamp-2 break-words">
                               {art.excerpt}
                             </p>
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-between gap-2 border-t border-neutral-100 dark:border-neutral-800 px-4 sm:px-5 py-3 text-xs">
+                        <div className="relative z-10 flex items-center justify-between gap-2 border-t border-neutral-100 dark:border-neutral-800 bg-white dark:bg-[#111827] px-4 sm:px-5 py-3 text-xs">
                           <span className="text-neutral-500 dark:text-neutral-400 truncate">
                             {formatCardCredit(art.author)}
                           </span>

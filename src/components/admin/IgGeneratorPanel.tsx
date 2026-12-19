@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Article, NewsCategory } from '../../types/news';
 import { BrandLogo, CUSTOM_LOGO_PATH } from '../BrandLogo';
+import { buildSmartSummary } from '../../utils/swipeSummary';
 
 interface IgGeneratorPanelProps {
   articles: Article[];
@@ -104,6 +105,17 @@ function buildExactThreeHashtags(article: Article): string[] {
 }
 
 function buildArticleSummary(article: Article): string {
+  const smart = buildSmartSummary(
+    {
+      title: article.title,
+      subtitle: article.subtitle,
+      content: article.content,
+      fallbackText: article.swipeSummary || article.excerpt,
+    },
+    340
+  );
+  if (smart) return smart;
+
   const rawSummary =
     cleanPlainText(article.swipeSummary || '') ||
     cleanPlainText(article.excerpt || '') ||
@@ -114,7 +126,16 @@ function buildArticleSummary(article: Article): string {
 }
 
 function buildDefaultCaption(article: Article): string {
-  const summary = truncateTextCleanly(buildArticleSummary(article), 260);
+  const summary =
+    buildSmartSummary(
+      {
+        title: article.title,
+        subtitle: article.subtitle,
+        content: article.content,
+        fallbackText: article.swipeSummary || article.excerpt,
+      },
+      260
+    ) || truncateTextCleanly(buildArticleSummary(article), 260);
   const hashtags = buildExactThreeHashtags(article).join(' ');
   return `${article.title.trim()}\n\n${summary}\n\nBaca berita selengkapnya di hariandialog.co.id\n\n${hashtags}`;
 }

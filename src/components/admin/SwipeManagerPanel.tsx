@@ -1,6 +1,18 @@
 import React, { useState } from 'react';
-import { ArrowUp, ArrowDown, Eye, EyeOff, Save, Zap, FileText } from 'lucide-react';
+import {
+  ArrowUp,
+  ArrowDown,
+  Eye,
+  EyeOff,
+  Save,
+  Zap,
+  FileText,
+  Sparkles,
+  Loader2,
+} from 'lucide-react';
 import { Article } from '../../types/news';
+import { cmsService } from '../../services/cmsService';
+import { buildSmartSummary } from '../../utils/swipeSummary';
 
 interface SwipeManagerPanelProps {
   articles: Article[];
@@ -24,11 +36,42 @@ export const SwipeManagerPanel: React.FC<SwipeManagerPanelProps> = ({
   const [draftSummary, setDraftSummary] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [summarizingId, setSummarizingId] = useState<string | null>(null);
 
   const startEdit = (art: Article) => {
     setEditingId(art.id);
     setDraftSummary(art.swipeSummary);
     setEditError(null);
+  };
+
+  const handleAutoSummarize = async (art: Article) => {
+    setSummarizingId(art.id);
+    setEditError(null);
+    try {
+      let source = art;
+      if (!Array.isArray(art.content) || art.content.length === 0) {
+        const fresh = await cmsService.fetchArticleBySlug(art.slug);
+        if (fresh) source = fresh;
+      }
+      const smart = buildSmartSummary(
+        {
+          title: source.title,
+          subtitle: source.subtitle,
+          content: source.content,
+          fallbackText: source.excerpt || source.swipeSummary,
+        },
+        280
+      );
+      if (!smart) {
+        setEditError('Belum ditemukan kalimat utuh untuk dirangkum otomatis.');
+        return;
+      }
+      setDraftSummary(smart);
+    } catch {
+      setEditError('Gagal mengambil naskah lengkap artikel untuk dirangkum.');
+    } finally {
+      setSummarizingId(null);
+    }
   };
 
   const saveEdit = async (id: string) => {
@@ -144,11 +187,24 @@ export const SwipeManagerPanel: React.FC<SwipeManagerPanelProps> = ({
                         {editError && (
                           <p className="text-xs font-semibold text-rose-600">{editError}</p>
                         )}
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-mono-tabular text-[11px] text-neutral-500">
                             {draftSummary.length} / 280 karakter
                           </span>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isBusy || summarizingId === art.id}
+                              onClick={() => handleAutoSummarize(art)}
+                              className="inline-flex items-center gap-1 rounded-md bg-orange-500/10 px-2.5 py-1 text-[11px] font-bold text-[#F97316] hover:bg-orange-500/20 cursor-pointer disabled:opacity-60"
+                            >
+                              {summarizingId === art.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Sparkles className="h-3 w-3" />
+                              )}
+                              <span>Rangkum Pintar</span>
+                            </button>
                             <button
                               type="button"
                               onClick={() => setEditingId(null)}
