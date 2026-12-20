@@ -18,6 +18,19 @@
           "value": "noindex, nofollow, noarchive, nosnippet"
         }
       ]
+    },
+    {
+      "source": "/ads.txt",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "text/plain; charset=utf-8"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600"
+        }
+      ]
     }
   ],
   "redirects": [
@@ -44,7 +57,7 @@
       "destination": "/api/og?artikel=:slug"
     },
     {
-      "source": "/((?!api/|assets/|logo/|favicon\\.ico|robots\\.txt|index\\.html$).*)",
+      "source": "/((?!api/|assets/|logo/|images/|favicon\\.ico|robots\\.txt|ads\\.txt$|index\\.html$).*)",
       "has": [
         {
           "type": "header",
@@ -55,7 +68,7 @@
       "destination": "/api/og"
     },
     {
-      "source": "/((?!api/|assets/|logo/|favicon\\.ico|robots\\.txt|index\\.html$).*)",
+      "source": "/((?!api/|assets/|logo/|images/|favicon\\.ico|robots\\.txt|ads\\.txt$|index\\.html$).*)",
       "destination": "/index.html"
     }
   ]

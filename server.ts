@@ -72,6 +72,29 @@ async function startServer() {
     res.json({ ok: true, service: 'harian-dialog-cms' });
   });
 
+  // Google AdSense ads.txt (always served as text/plain, never rewritten to HTML)
+  app.get('/ads.txt', (_req, res) => {
+    const adsTxtPath = path.resolve(__dirname, 'public', 'ads.txt');
+    const fallback = 'google.com, pub-4453651327521844, DIRECT, f08c47fec0942fa0\n';
+    try {
+      const content = fs.existsSync(adsTxtPath)
+        ? fs.readFileSync(adsTxtPath, 'utf8')
+        : fallback;
+      res
+        .status(200)
+        .set({
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600',
+        })
+        .send(content);
+    } catch {
+      res
+        .status(200)
+        .set({ 'Content-Type': 'text/plain; charset=utf-8' })
+        .send(fallback);
+    }
+  });
+
   // Public client configuration (never exposes private service_role or Gemini keys)
   app.get('/api/public-config', (_req, res) => {
     const supabaseUrl =
