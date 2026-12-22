@@ -689,6 +689,7 @@ export default function App() {
           onClose={() => navigateToPortal(frontpageCategory)}
           onReadFullArticle={handleOpenArticle}
           onShare={handleShareArticle}
+          onArticleViewed={handleArticleViewed}
         />
       )}
 

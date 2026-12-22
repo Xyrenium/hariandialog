@@ -13,10 +13,12 @@ interface UseArticleViewTrackerOptions {
   slug: string;
   enabled?: boolean;
   cooldownMs?: number;
+  delayMs?: number;
   onTracked?: (result: TrackedViewsResult) => void;
 }
 
-const DEFAULT_COOLDOWN_MS = 30 * 60 * 1000; // 30 menit per slug dalam 1 sesi
+const DEFAULT_COOLDOWN_MS = 10 * 60 * 1000; // 10 menit per artikel dalam 1 sesi
+const inFlightViewKeys = new Set<string>();
 
 function hasRecentSessionView(key: string, cooldownMs: number): boolean {
   try {
@@ -39,17 +41,17 @@ function markSessionView(key: string): void {
 
 /**
  * Hook pelacakan pembaca artikel berbasis atomic RPC (`increment_article_views`),
- * aman dari double-trigger React StrictMode (useRef), refresh singkat (sessionStorage),
- * serta bot/crawler umum.
+ * aman dari double-trigger React StrictMode (in-flight lock), refresh singkat (sessionStorage),
+ * serta bot/crawler umum. Hanya menandai sesi setelah pencatatan benar-benar berhasil.
  */
 export function useArticleViewTracker({
   articleId,
   slug,
   enabled = true,
   cooldownMs = DEFAULT_COOLDOWN_MS,
+  delayMs = 0,
   onTracked,
 }: UseArticleViewTrackerOptions): void {
-  const triggeredKeysRef = useRef<Set<string>>(new Set());
   const onTrackedRef = useRef(onTracked);
   onTrackedRef.current = onTracked;
 
@@ -62,40 +64,63 @@ export function useArticleViewTracker({
       return;
     }
 
-    if (triggeredKeysRef.current.has(cleanKey)) {
-      return;
-    }
-
     const storageKey = `hd_viewed_article_${cleanKey}`;
     if (typeof window !== 'undefined' && hasRecentSessionView(storageKey, cooldownMs)) {
-      triggeredKeysRef.current.add(cleanKey);
       return;
     }
 
-    triggeredKeysRef.current.add(cleanKey);
-    markSessionView(storageKey);
-
     let cancelled = false;
-    cmsService
-      .incrementArticleViewsAsync(articleId, slug)
-      .then((res) => {
-        if (cancelled) return;
-        if (res.totalViews !== undefined) {
-          onTrackedRef.current?.({
-            views: res.views,
-            legacyViews: res.legacyViews,
-            totalViews: res.totalViews,
-          });
-        }
-      })
-      .catch(() => {
-        // Non-critical analytics error
-      });
+    let timerId: number | null = null;
+
+    const executeTrack = () => {
+      if (cancelled) return;
+      if (typeof window !== 'undefined' && hasRecentSessionView(storageKey, cooldownMs)) {
+        return;
+      }
+      if (inFlightViewKeys.has(cleanKey)) {
+        return;
+      }
+
+      inFlightViewKeys.add(cleanKey);
+      cmsService
+        .incrementArticleViewsAsync(articleId, slug)
+        .then((res) => {
+          if (res.skippedBot) {
+            markSessionView(storageKey);
+            return;
+          }
+          if (res.totalViews !== undefined) {
+            markSessionView(storageKey);
+            if (!cancelled) {
+              onTrackedRef.current?.({
+                views: res.views,
+                legacyViews: res.legacyViews,
+                totalViews: res.totalViews,
+              });
+            }
+          }
+        })
+        .catch(() => {
+          // Non-critical analytics error — sengaja tidak menandai sessionStorage agar bisa dicoba ulang
+        })
+        .finally(() => {
+          inFlightViewKeys.delete(cleanKey);
+        });
+    };
+
+    if (delayMs > 0) {
+      timerId = window.setTimeout(executeTrack, delayMs);
+    } else {
+      executeTrack();
+    }
 
     return () => {
       cancelled = true;
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
     };
-  }, [articleId, slug, enabled, cooldownMs]);
+  }, [articleId, slug, enabled, cooldownMs, delayMs]);
 }
 
 interface ArticleViewTrackerProps extends UseArticleViewTrackerOptions {}

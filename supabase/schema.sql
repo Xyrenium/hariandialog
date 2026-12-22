@@ -265,15 +265,18 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_key text := btrim(coalesce(article_slug, ''));
 begin
-  if article_slug is null or btrim(article_slug) = '' then
+  if v_key = '' then
     return;
   end if;
 
+  -- 1. Index lookup murni berdasarkan slug (memanfaatkan idx_articles_slug, hindari 57014 timeout)
   return query
   update public.articles as a
   set views = coalesce(a.views, 0) + 1
-  where (a.slug = btrim(article_slug) or a.id::text = btrim(article_slug))
+  where a.slug = v_key
     and a.status = 'published'
   returning
     a.id,
@@ -281,6 +284,21 @@ begin
     coalesce(a.views, 0)::bigint as views,
     coalesce(a.legacy_views, 0)::bigint as legacy_views,
     (coalesce(a.legacy_views, 0) + coalesce(a.views, 0))::bigint as total_views;
+
+  -- 2. Fallback primary-key lookup hanya jika v_key berupa UUID valid
+  if not found and v_key ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    return query
+    update public.articles as a
+    set views = coalesce(a.views, 0) + 1
+    where a.id = v_key::uuid
+      and a.status = 'published'
+    returning
+      a.id,
+      a.slug,
+      coalesce(a.views, 0)::bigint as views,
+      coalesce(a.legacy_views, 0)::bigint as legacy_views,
+      (coalesce(a.legacy_views, 0) + coalesce(a.views, 0))::bigint as total_views;
+  end if;
 end;
 $$;
 

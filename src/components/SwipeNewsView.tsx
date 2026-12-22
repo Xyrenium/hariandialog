@@ -38,6 +38,7 @@ import {
 } from '../utils/imageUtils';
 import { SponsorBannerMedia } from './SponsorBannerMedia';
 import { BrandLogo, CUSTOM_LOGO_PATH } from './BrandLogo';
+import { ArticleViewTracker, TrackedViewsResult } from './ArticleViewTracker';
 
 const MAX_SWIPE_PER_CATEGORY = 30;
 
@@ -49,6 +50,7 @@ interface SwipeNewsViewProps {
   onClose: () => void;
   onReadFullArticle: (article: Article) => void;
   onShare: (title: string, slug?: string) => void;
+  onArticleViewed?: (articleId: string, tracked?: TrackedViewsResult) => void;
 }
 
 type SwipeSlide =
@@ -62,6 +64,7 @@ export const SwipeNewsView: React.FC<SwipeNewsViewProps> = ({
   onClose,
   onReadFullArticle,
   onShare,
+  onArticleViewed,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<
     NewsCategory | 'SEMUA'
@@ -688,6 +691,15 @@ export const SwipeNewsView: React.FC<SwipeNewsViewProps> = ({
                 {/* Slide Content */}
                 {currentSlide.type === 'news' ? (
                   <div className="relative h-full w-full flex flex-col justify-end">
+                    <ArticleViewTracker
+                      articleId={currentSlide.article.id}
+                      slug={currentSlide.article.slug}
+                      enabled={currentSlide.article.status === 'published'}
+                      delayMs={1500}
+                      onTracked={(tracked) => {
+                        onArticleViewed?.(currentSlide.article.id, tracked);
+                      }}
+                    />
                     {/* Full-bleed background visual */}
                     <img
                       src={bgSrc}

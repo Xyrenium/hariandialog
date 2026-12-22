@@ -1,11 +1,21 @@
 import { Article } from '../types/news';
 
-const BOT_USER_AGENT_REGEX =
-  /bot|crawl|spider|slurp|bingpreview|facebookexternalhit|whatsapp|telegrambot|twitterbot|linkedinbot|discordbot|headlesschrome|lighthouse|pagespeed|curl|wget|python-requests|axios|go-http-client|googlebot|adsbot|mediapartners-google|yandex|baidu|duckduckbot|applebot|semrush|ahrefs/i;
+const KNOWN_CRAWLER_UA_REGEX =
+  /googlebot|adsbot|mediapartners-google|apis-google|google-inspectiontool|storebot-google|bingbot|bingpreview|msnbot|adidxbot|facebookexternalhit|facebot|meta-externalagent|meta-externalfetcher|telegrambot|twitterbot|linkedinbot|discordbot|slackbot|skypeuripreview|pinterestbot|redditbot|vkshare|embedly|duckduckbot|yandex(?:bot|images|media)?|baiduspider|applebot|slurp|sogou|exabot|ia_archiver|semrushbot|ahrefsbot|mj12bot|dotbot|petalbot|bytespider|gptbot|oai-searchbot|claudebot|anthropic-ai|perplexitybot|headlesschrome|phantomjs|slimerjs|puppeteer|playwright|lighthouse|pagespeed|gtmetrix|pingdom|uptimerobot|curl\/|wget\/|python-requests|python-urllib|axios\/|go-http-client|node-fetch|undici|java\/|okhttp|libwww-perl|\b(?:web)?crawler\b|\bspider\b|\bscraper\b/i;
+
+const MESSAGING_PREVIEW_UA_REGEX = /(?:whatsapp|telegram|line|viber|instagram)\//i;
 
 export function isCommonCrawlerUserAgent(userAgent?: string | null): boolean {
   if (!userAgent || typeof userAgent !== 'string') return false;
-  return BOT_USER_AGENT_REGEX.test(userAgent);
+  const ua = userAgent.trim();
+  if (!ua) return false;
+  if (KNOWN_CRAWLER_UA_REGEX.test(ua)) return true;
+  // Preview bot (mis. WhatsApp/2.24.x tanpa Mozilla/5.0) diblokir;
+  // browser in-app asli pembaca (mengirim Mozilla/5.0) tetap dihitung.
+  if (MESSAGING_PREVIEW_UA_REGEX.test(ua) && !/mozilla\/5\.0/i.test(ua)) {
+    return true;
+  }
+  return false;
 }
 
 /**

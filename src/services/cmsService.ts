@@ -2371,6 +2371,7 @@ export const cmsService = {
     views?: number;
     legacyViews?: number;
     totalViews?: number;
+    skippedBot?: boolean;
   }> {
     await initSupabaseRuntime();
     const current = this.getAllArticles();
@@ -2379,11 +2380,14 @@ export const cmsService = {
       typeof slugOrKnownViews === 'string' && slugOrKnownViews.trim()
         ? slugOrKnownViews.trim()
         : target?.slug || '';
-    const targetKey = slug || id;
+    const candidateKeys = Array.from(
+      new Set([slug, id].map((v) => v.trim()).filter(Boolean))
+    );
 
     let resolvedViews: number | undefined;
     let resolvedLegacyViews: number | undefined;
     let resolvedTotalViews: number | undefined;
+    let skippedBot = false;
 
     // 1. Panggil endpoint server (/api/articles/view) yang melakukan filter bot & atomic RPC
     let serverHandled = false;
@@ -2397,49 +2401,57 @@ export const cmsService = {
         const payload = (await apiRes.json().catch(() => null)) as {
           ok?: boolean;
           skipped?: boolean;
+          reason?: string;
           updated?: boolean;
           views?: number;
           legacyViews?: number;
           totalViews?: number;
         } | null;
-        if (payload?.skipped || payload?.ok) {
+
+        if (payload?.skipped && payload?.reason === 'bot') {
+          skippedBot = true;
           serverHandled = true;
-        }
-        if (payload?.updated && typeof payload.totalViews === 'number') {
+        } else if (payload?.updated && typeof payload.totalViews === 'number') {
+          serverHandled = true;
           resolvedViews = payload.views;
           resolvedLegacyViews = payload.legacyViews;
           resolvedTotalViews = payload.totalViews;
         }
+        // Catatan: jika payload.reason === 'not_configured' atau updated === false,
+        // biarkan serverHandled = false agar fallback RPC langsung dari browser tetap dijalankan.
       }
     } catch {
       // Lanjut fallback RPC langsung bila endpoint tidak terjangkau
     }
 
-    // 2. Fallback langsung ke Supabase RPC increment_article_views (hanya jika server tidak dapat dihubungi)
+    // 2. Fallback langsung ke Supabase RPC increment_article_views
     const client = getSupabaseClient();
-    if (!serverHandled && resolvedTotalViews === undefined && client && targetKey) {
-      try {
-        const { data, error } = await client.rpc('increment_article_views', {
-          article_slug: targetKey,
-        });
-        if (!error && data) {
-          const row = (Array.isArray(data) ? data[0] : data) as SupabaseRow | undefined;
-          if (row) {
-            resolvedViews = Math.max(0, Number(row.views ?? 0) || 0);
-            resolvedLegacyViews = Math.max(0, Number(row.legacy_views ?? 0) || 0);
-            resolvedTotalViews =
-              row.total_views !== undefined && row.total_views !== null
-                ? Math.max(0, Number(row.total_views))
-                : resolvedLegacyViews + resolvedViews;
+    if (!serverHandled && !skippedBot && resolvedTotalViews === undefined && client && candidateKeys.length > 0) {
+      for (const candidateKey of candidateKeys) {
+        try {
+          const { data, error } = await client.rpc('increment_article_views', {
+            article_slug: candidateKey,
+          });
+          if (!error && data) {
+            const row = (Array.isArray(data) ? data[0] : data) as SupabaseRow | undefined;
+            if (row) {
+              resolvedViews = Math.max(0, Number(row.views ?? 0) || 0);
+              resolvedLegacyViews = Math.max(0, Number(row.legacy_views ?? 0) || 0);
+              resolvedTotalViews =
+                row.total_views !== undefined && row.total_views !== null
+                  ? Math.max(0, Number(row.total_views))
+                  : resolvedLegacyViews + resolvedViews;
+              break;
+            }
           }
+        } catch {
+          // Lanjut kandidat berikutnya / non-critical analytics error
         }
-      } catch {
-        // Non-critical analytics error
       }
     }
 
     // 3. Fallback localStorage murni hanya jika Supabase belum aktif
-    if (resolvedTotalViews === undefined && !client) {
+    if (!skippedBot && resolvedTotalViews === undefined && !client) {
       const fallbackBaseViews =
         target?.views ?? (typeof slugOrKnownViews === 'number' ? slugOrKnownViews : 0);
       const legacyBase = target?.legacyViews ?? 0;
@@ -2475,6 +2487,7 @@ export const cmsService = {
       views: resolvedViews,
       legacyViews: resolvedLegacyViews,
       totalViews: resolvedTotalViews,
+      skippedBot,
     };
   },
 
